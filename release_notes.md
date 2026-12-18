@@ -1,5 +1,65 @@
 # Release notes
 
+## Lambergar 1.6
+
+### Builds
+
+Currently, there are five release builds:
+
+- x86-64 Windows AVX2: recommended Windows build for most modern CPUs.
+- x86-64 Windows AVX-512: optional high-end Windows build for CPUs with AVX-512 support.
+- x86-64 Linux AVX2: dynamically linked Linux build.
+- x86-64 Linux AVX2 static: statically linked Linux build.
+- x86-64 macOS AVX2: build for Intel Macs with AVX2 support.
+
+Zig **0.15.1** is the supported release compiler.
+
+### Release Notes
+
+- **New author-trained NNUE:** `savsek.nnue` was trained solely on Janez Podobnik's own dataset of **700 million positions**, generated using the freshly tuned Lambergar HCE evaluation. No external training datasets were used. The network is embedded in the release executables.
+- Updated NNUE architecture with HalfKAv2^ features, wider 32-neuron hidden layers, eight material-based output buckets and a PSQT branch.
+- Capture late move reductions, revised capture-history use, triple singular extensions and seventh-rank pawn extensions.
+- Additional king-and-pawn correction history, evaluation-volatility handling, confidence-scaled reverse futility margins, and stability-scaled aspiration windows.
+- Four-entry transposition-table buckets with cached raw NNUE evaluations, improved concurrent publication, initialization and clearing.
+- Improved thread-state isolation and synchronized correction-history initialization.
+- Opening-phase soft-time multiplier increased from 0.6 to 0.8.
+- Restricted root searches through `go searchmoves`, including thread, fallback and tablebase handling.
+- Terminal positions report `bestmove 0000`, including a terminal search following an earlier nonterminal search with a cached PV. Search depth and mate limits respect engine bounds.
+- Fixed Windows fastchess compatibility: the engine now waits for pending pipe reads and writes instead of exiting between UCI commands.
+- Safer time management: monotonic search deadlines include setup after `go`, low-clock searches check time more frequently, and `MoveOverhead` reserves time for scheduling and move delivery (50 ms by default on Windows, 10 ms elsewhere). Removed a low-clock path that could budget more time than remained.
+- Safer incomplete commands and option values, paths with spaces, invalid move-list rejection, and preservation of the preceding position after rejected input.
+- Fixed zero `movestogo`, depth-zero perft, oversized perft depths, and maximum Syzygy probe depth handling.
+- Consistent root evaluation and external-network loading; evaluator changes invalidate relevant caches.
+- Data-generation stack safety, preservation of NNUE/Chess960 state, and reuse of a loaded network.
+- Repaired self-test initialization and failure reporting, and enabled discovery of the actual Zig unit tests.
+- Added an exact AVX2 NNUE dot-product fallback: portable binaries no longer execute AVX-VNNI instructions on CPUs that provide only AVX2. Native builds retain the specialized AVX-VNNI path when the selected CPU supports it.
+- Cleaned public source tree, portable release binaries, checksums, network provenance and tournament instructions.
+- Useful HCE tuning, data conversion, benchmarking and match utilities retained. Optional `-Dtuning=true` builds advertise search parameters for tuning tools; ordinary tournament builds hide them.
+
+Lambergar 1.6 was tested against Lambergar 1.5. Both tests used **one thread per engine**,
+**128 MB hash**, and the opening book `UHO_2024_8mvs_big_+115_+134.pgn`.
+
+| Time control | Games | Wins / losses / draws (1.6) | Score | Elo difference | SPRT LLR |
+| --- | ---: | --- | ---: | ---: | ---: |
+| 10+0.1 | 808 | 342 / 196 / 270 | 59.03% | +63.48 ± 14.67 | 2.97 |
+| 75+1 | 778 | 325 / 196 / 257 | 58.29% | +58.15 ± 12.55 | 2.96 |
+
+```text
+Results of Lambergar 1.6 vs Lambergar 1.5 (10+0.1, 1t, 128MB, UHO_2024_8mvs_big_+115_+134.pgn):
+Elo: 63.48 +/- 14.67, nElo: 106.03 +/- 23.96
+LOS: 100.00 %, DrawRatio: 45.79 %, PairsRatio: 3.66
+Games: 808, Wins: 342, Losses: 196, Draws: 270, Points: 477.0 (59.03 %)
+Ptnml(0-2): [9, 38, 185, 142, 30], WL/DD Ratio: 3.11
+LLR: 2.97 (101.0%) (-2.94, 2.94) [0.00, 5.00]
+
+Results of Lambergar 1.6 vs Lambergar 1.5 (75+1, 1t, 128MB, UHO_2024_8mvs_big_+115_+134.pgn):
+Elo: 58.15 +/- 12.55, nElo: 115.30 +/- 24.41
+LOS: 100.00 %, DrawRatio: 49.10 %, PairsRatio: 4.21
+Games: 778, Wins: 325, Losses: 196, Draws: 257, Points: 453.5 (58.29 %)
+Ptnml(0-2): [3, 35, 191, 150, 10], WL/DD Ratio: 4.31
+LLR: 2.96 (100.5%) (-2.94, 2.94) [0.00, 5.00]
+```
+
 ## Lambergar 1.5
 
 Lambergar 1.5 is a major release over 1.3. It adds Syzygy tablebases, Chess960/FRC and DFRC support, a full data-generation and HCE tuning pipeline, a larger hand-crafted evaluation, more UCI-exposed search tuning, many stability fixes, and search and robustness improvements.
@@ -295,7 +355,7 @@ This is quite a major release, if the testing of this release goes well, next re
 - Engine code can now be compiled into Debug mode. While this seems obvious and trivial requirement and good coding practice, zig compiler is pretty robust and produces in most cases normally working executables, so this was not my main priority at the start of the programming the engine. However, later it becomes obvious that I need to fix the bugs to be able to keep the code in "good shape".
 - Several bug fixes, the major one being related how the time for a single move is calculated in time format with "moves to go". This has now been fixed, and all time controls should work correctly. The rest of the bugs were mainly related to integer overflows, etc.
 - Estimated engine strength is around 3040-3060 ELO.
-  
+
 ## Lambergar v0.5.2
 
 ### Release Notes

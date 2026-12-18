@@ -7,9 +7,9 @@ echo Building binhce_loader shared library...
 REM Create output directory
 if not exist zig-out\lib mkdir zig-out\lib
 
-REM Build as object file (simpler, no linker needed)
+REM Build a shared C ABI library for the Python loader
 echo Compiling for Windows...
-zig build-lib src\binhce_loader.zig -O ReleaseFast -femit-bin=zig-out\lib\binhce_loader.dll -lc
+zig build-lib src\binhce_loader.zig -dynamic -O ReleaseFast -femit-bin=zig-out\lib\binhce_loader.dll -lc
 
 if %ERRORLEVEL% EQU 0 (
     echo.

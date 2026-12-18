@@ -1,4 +1,5 @@
 import os
+import shutil
 from pathlib import Path
 
 # --- Paths ---
@@ -16,10 +17,10 @@ for d in [DATA_DIR, LOG_DIR, RESULTS_DIR]:
 
 # --- Engine Configuration ---
 ENGINE_NAME = "lamb"
-ENGINE_BIN = BIN_DIR / ENGINE_NAME
+ENGINE_BIN = Path(os.environ.get("LAMBERGAR_ENGINE", str(ROOT_DIR / "zig-out/bin/lambergar")))
 OLD_ENGINE_NAME = "old_lamb"
 OLD_ENGINE_BIN = BIN_DIR / OLD_ENGINE_NAME
-FASTCHESS_BIN = ROOT_DIR / "fastchess"
+FASTCHESS_BIN = Path(os.environ.get("FASTCHESS", shutil.which("fastchess") or str(ROOT_DIR / "fastchess")))
 
 # --- Tuning Configuration ---
 # Stage 1: Material + PSQT
@@ -50,6 +51,6 @@ CONCURRENCY = 16  # Number of parallel datagen/match threads
 DEVICE = "cuda"   # 'cuda' or 'cpu'
 
 # --- Fastchess Configuration ---
-OPENINGS_FILE = ROOT_DIR / "8moves_v3.pgn"
+OPENINGS_FILE = Path(os.environ.get("LAMBERGAR_BOOK", str(ROOT_DIR / "openings.pgn")))
 TC = "1.0+0.01"
 MATCH_ROUNDS = 500  # Total games = 2 * rounds

@@ -20,6 +20,19 @@ pub const ParameterId = enum(u8) {
     futility_prune_depth,
     reduction_eval_scale,
     qsearch_delta_margin,
+    capt_prune_limit,
+    capt_prune_win_limit,
+    capt_prune_depth,
+    capt_lmr_hist_div,
+    nnue_tempo_bias,
+    corr_weight_pawn,
+    corr_weight_king_pawn,
+    corr_weight_non_pawn,
+    corr_weight_major,
+    corr_weight_minor,
+    corr_weight_cont,
+    corr_weight_opp_move,
+    corr_hist_global_scale,
 };
 
 pub const ParameterType = enum { int, float };
@@ -47,7 +60,7 @@ pub const parameter_defs = [_]ParameterDef{
     .{ .id = .null_move_depth_divisor, .name = "NullMoveDepthDiv", .min = 2, .max = 8, .default_value = 5, .spsa_a = 0.6, .spsa_c = 0.06 },
     .{ .id = .null_move_beta_divisor, .name = "NullMoveBetaDiv", .min = 120, .max = 500, .default_value = 230, .spsa_a = 38.0, .spsa_c = 3.8 },
     .{ .id = .futility_margin_slope, .name = "FutilityMargin", .min = 40, .max = 160, .default_value = 90, .spsa_a = 7.0, .spsa_c = 0.7 },
-    .{ .id = .lmr_log_scale, .name = "LMRScale", .min = 20, .max = 120, .default_value = 50, .spsa_a = 9.0, .spsa_c = 0.9 },
+    .{ .id = .lmr_log_scale, .name = "LMRScale", .min = 20, .max = 120, .default_value = 60, .spsa_a = 9.0, .spsa_c = 0.9 },
     .{ .id = .lmr_base_offset, .name = "LMRBaseOffset", .min = -2, .max = 3, .default_value = 0, .spsa_a = 0.4, .spsa_c = 0.04 },
     .{ .id = .see_quiet_coeff, .name = "SeeQuietCoeff", .min = 20, .max = 80, .default_value = 46, .spsa_a = 4.0, .spsa_c = 0.4 },
     .{ .id = .see_capture_coeff, .name = "SeeCaptureCoeff", .min = 4, .max = 20, .default_value = 10, .spsa_a = 1.5, .spsa_c = 0.15 },
@@ -55,13 +68,28 @@ pub const parameter_defs = [_]ParameterDef{
     .{ .id = .null_move_min_depth, .name = "NullMoveMinDepth", .min = 1, .max = 4, .default_value = 2, .spsa_a = 0.3, .spsa_c = 0.03 },
     .{ .id = .null_move_verify_phase, .name = "NullMoveVerifyPhase", .min = 0, .max = 8, .default_value = 4, .spsa_a = 0.4, .spsa_c = 0.04 },
     .{ .id = .null_move_verify_depth, .name = "NullMoveVerifyDepth", .min = 3, .max = 10, .default_value = 6, .spsa_a = 0.4, .spsa_c = 0.04 },
-    .{ .id = .futility_prune_slope, .name = "FutilityPruneSlope", .min = 40, .max = 140, .default_value = 85, .spsa_a = 7.0, .spsa_c = 0.7 },
+    .{ .id = .futility_prune_slope, .name = "FutilityPruneSlope", .min = 40, .max = 140, .default_value = 100, .spsa_a = 7.0, .spsa_c = 0.7 },
     .{ .id = .razor_depth, .name = "RazorDepth", .min = 1, .max = 5, .default_value = 2, .spsa_a = 0.3, .spsa_c = 0.03 },
     .{ .id = .razor_margin_offset, .name = "RazorMarginOffset", .min = 50, .max = 250, .default_value = 150, .spsa_a = 8.0, .spsa_c = 0.8 },
     .{ .id = .razor_margin_scale, .name = "RazorMarginScale", .min = 0, .max = 150, .default_value = 75, .spsa_a = 6.0, .spsa_c = 0.6 },
     .{ .id = .futility_prune_depth, .name = "FutilityPruneDepth", .min = 4, .max = 12, .default_value = 8, .spsa_a = 0.5, .spsa_c = 0.05 },
     .{ .id = .reduction_eval_scale, .name = "ReductionEvalScale", .min = 150, .max = 600, .default_value = 350, .spsa_a = 20.0, .spsa_c = 2.0 },
     .{ .id = .qsearch_delta_margin, .name = "QDeltaMargin", .min = 200, .max = 800, .default_value = 500, .spsa_a = 20.0, .spsa_c = 2.0 },
+    // Capture history saturates at +/-8192 (gravity fixed point of CAPT_HISTORY_DIVIDER);
+    // the limits below are magnitudes compared against -cap_hist.
+    .{ .id = .capt_prune_limit, .name = "CaptPruneLimit", .min = 1000, .max = 8000, .default_value = 4000, .spsa_a = 280.0, .spsa_c = 28.0 },
+    .{ .id = .capt_prune_win_limit, .name = "CaptPruneWinLimit", .min = 4000, .max = 8192, .default_value = 6500, .spsa_a = 170.0, .spsa_c = 17.0 },
+    .{ .id = .capt_prune_depth, .name = "CaptPruneDepth", .min = 1, .max = 6, .default_value = 3, .spsa_a = 0.3, .spsa_c = 0.03 },
+    .{ .id = .capt_lmr_hist_div, .name = "CaptLMRHistDiv", .min = 512, .max = 8192, .default_value = 2048, .spsa_a = 300.0, .spsa_c = 30.0 },
+    .{ .id = .nnue_tempo_bias, .name = "NNUETempoBias", .min = -10, .max = 50, .default_value = 17, .spsa_a = 3.0, .spsa_c = 1.0 },
+    .{ .id = .corr_weight_pawn, .name = "CorrWeightPawn", .min = 0, .max = 120, .default_value = 40, .spsa_a = 5.0, .spsa_c = 5.0 },
+    .{ .id = .corr_weight_king_pawn, .name = "CorrWeightKingPawn", .min = 0, .max = 120, .default_value = 40, .spsa_a = 5.0, .spsa_c = 5.0 },
+    .{ .id = .corr_weight_non_pawn, .name = "CorrWeightNonPawn", .min = 0, .max = 120, .default_value = 60, .spsa_a = 5.0, .spsa_c = 5.0 },
+    .{ .id = .corr_weight_major, .name = "CorrWeightMajor", .min = 0, .max = 120, .default_value = 40, .spsa_a = 5.0, .spsa_c = 5.0 },
+    .{ .id = .corr_weight_minor, .name = "CorrWeightMinor", .min = 0, .max = 120, .default_value = 40, .spsa_a = 5.0, .spsa_c = 5.0 },
+    .{ .id = .corr_weight_cont, .name = "CorrWeightCont", .min = 0, .max = 120, .default_value = 20, .spsa_a = 5.0, .spsa_c = 5.0 },
+    .{ .id = .corr_weight_opp_move, .name = "CorrWeightOppMove", .min = 0, .max = 120, .default_value = 20, .spsa_a = 5.0, .spsa_c = 5.0 },
+    .{ .id = .corr_hist_global_scale, .name = "CorrHistGlobalScale", .min = 0, .max = 3000, .default_value = 1000, .spsa_a = 60.0, .spsa_c = 60.0 },
 };
 
 pub const SearchParams = struct {
@@ -84,6 +112,19 @@ pub const SearchParams = struct {
     futility_prune_depth: i8 = @intCast(parameter_defs[@intFromEnum(ParameterId.futility_prune_depth)].default_value),
     reduction_eval_scale: i32 = parameter_defs[@intFromEnum(ParameterId.reduction_eval_scale)].default_value,
     qsearch_delta_margin: i32 = parameter_defs[@intFromEnum(ParameterId.qsearch_delta_margin)].default_value,
+    capt_prune_limit: i32 = parameter_defs[@intFromEnum(ParameterId.capt_prune_limit)].default_value,
+    capt_prune_win_limit: i32 = parameter_defs[@intFromEnum(ParameterId.capt_prune_win_limit)].default_value,
+    capt_prune_depth: i8 = @intCast(parameter_defs[@intFromEnum(ParameterId.capt_prune_depth)].default_value),
+    capt_lmr_hist_div: i32 = parameter_defs[@intFromEnum(ParameterId.capt_lmr_hist_div)].default_value,
+    nnue_tempo_bias: i32 = parameter_defs[@intFromEnum(ParameterId.nnue_tempo_bias)].default_value,
+    corr_weight_pawn: i32 = parameter_defs[@intFromEnum(ParameterId.corr_weight_pawn)].default_value,
+    corr_weight_king_pawn: i32 = parameter_defs[@intFromEnum(ParameterId.corr_weight_king_pawn)].default_value,
+    corr_weight_non_pawn: i32 = parameter_defs[@intFromEnum(ParameterId.corr_weight_non_pawn)].default_value,
+    corr_weight_major: i32 = parameter_defs[@intFromEnum(ParameterId.corr_weight_major)].default_value,
+    corr_weight_minor: i32 = parameter_defs[@intFromEnum(ParameterId.corr_weight_minor)].default_value,
+    corr_weight_cont: i32 = parameter_defs[@intFromEnum(ParameterId.corr_weight_cont)].default_value,
+    corr_weight_opp_move: i32 = parameter_defs[@intFromEnum(ParameterId.corr_weight_opp_move)].default_value,
+    corr_hist_global_scale: i32 = parameter_defs[@intFromEnum(ParameterId.corr_hist_global_scale)].default_value,
 };
 
 pub const SetResult = struct {
@@ -204,6 +245,72 @@ fn applyValue(id: ParameterId, clamped_value: i32) bool {
         .qsearch_delta_margin => {
             if (params.qsearch_delta_margin == clamped_value) return false;
             params.qsearch_delta_margin = clamped_value;
+            return true;
+        },
+        .capt_prune_limit => {
+            if (params.capt_prune_limit == clamped_value) return false;
+            params.capt_prune_limit = clamped_value;
+            return true;
+        },
+        .capt_prune_win_limit => {
+            if (params.capt_prune_win_limit == clamped_value) return false;
+            params.capt_prune_win_limit = clamped_value;
+            return true;
+        },
+        .capt_prune_depth => {
+            const val: i8 = @intCast(clamped_value);
+            if (params.capt_prune_depth == val) return false;
+            params.capt_prune_depth = val;
+            return true;
+        },
+        .capt_lmr_hist_div => {
+            if (params.capt_lmr_hist_div == clamped_value) return false;
+            params.capt_lmr_hist_div = clamped_value;
+            return true;
+        },
+        .nnue_tempo_bias => {
+            if (params.nnue_tempo_bias == clamped_value) return false;
+            params.nnue_tempo_bias = clamped_value;
+            return true;
+        },
+        .corr_weight_pawn => {
+            if (params.corr_weight_pawn == clamped_value) return false;
+            params.corr_weight_pawn = clamped_value;
+            return true;
+        },
+        .corr_weight_king_pawn => {
+            if (params.corr_weight_king_pawn == clamped_value) return false;
+            params.corr_weight_king_pawn = clamped_value;
+            return true;
+        },
+        .corr_weight_non_pawn => {
+            if (params.corr_weight_non_pawn == clamped_value) return false;
+            params.corr_weight_non_pawn = clamped_value;
+            return true;
+        },
+        .corr_weight_major => {
+            if (params.corr_weight_major == clamped_value) return false;
+            params.corr_weight_major = clamped_value;
+            return true;
+        },
+        .corr_weight_minor => {
+            if (params.corr_weight_minor == clamped_value) return false;
+            params.corr_weight_minor = clamped_value;
+            return true;
+        },
+        .corr_weight_cont => {
+            if (params.corr_weight_cont == clamped_value) return false;
+            params.corr_weight_cont = clamped_value;
+            return true;
+        },
+        .corr_weight_opp_move => {
+            if (params.corr_weight_opp_move == clamped_value) return false;
+            params.corr_weight_opp_move = clamped_value;
+            return true;
+        },
+        .corr_hist_global_scale => {
+            if (params.corr_hist_global_scale == clamped_value) return false;
+            params.corr_hist_global_scale = clamped_value;
             return true;
         },
     }

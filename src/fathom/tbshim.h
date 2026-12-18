@@ -29,4 +29,6 @@ unsigned tb_probe_root_shim(
     unsigned turn,
     unsigned *results);
 
+void tb_warm_all_tables(void);
+
 #endif

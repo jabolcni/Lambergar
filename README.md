@@ -3,8 +3,8 @@
 </p>
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
-[![Zig](https://img.shields.io/badge/Zig-0.15.1%20%7C%200.16.0-orange.svg)](https://ziglang.org/)
-[![CCRL Rating](https://img.shields.io/badge/CCRL-3380%20Elo-blue.svg)](https://computerchess.org.uk/4040/cgi/compare_engines.cgi?family=Lambergar&print=Rating+list&print=Results+table&print=LOS+table&print=Ponder+hit+table&print=Eval+difference+table&print=Comopp+gamenum+table&print=Overlap+table&print=Score+with+common+opponents)
+[![Zig](https://img.shields.io/badge/Zig-0.15.1-orange.svg)](https://ziglang.org/)
+[![CCRL Rating](https://img.shields.io/badge/CCRL_v1.5-3437%20Elo-blue.svg)](https://computerchess.org.uk/4040/cgi/compare_engines.cgi?family=Lambergar&print=Rating+list&print=Results+table&print=LOS+table&print=Ponder+hit+table&print=Eval+difference+table&print=Comopp+gamenum+table&print=Overlap+table&print=Score+with+common+opponents)
 
 ---
 
@@ -26,6 +26,8 @@
 ## Introduction
 
 Lambergar is a UCI-compliant chess engine developed in the Zig programming language. It features both **NNUE (neural network)** and **HCE (hand-crafted evaluation)** options, with a fully automated tuning pipeline for HCE parameters.
+
+The bundled `savsek.nnue` network in **Lambergar 1.6** was trained solely on my own dataset of **700 million positions**, generated using the freshly tuned HCE evaluation. No external training datasets were used.
 
 ### Project Goals
 
@@ -67,7 +69,7 @@ This project draws inspiration from:
   - Countermoves
   - Threat-aware quiet history
   - Continuation history
-- **Transposition Table**: Two-entry bucket TT with age tracking, prefetching, replacement scoring, and thread-safe publishing
+- **Transposition Table**: Four-entry bucket TT with age tracking, prefetching, replacement scoring, raw NNUE evaluation caching, and thread-safe publishing
 - **Endgame Tablebases**: Experimental Syzygy support through Fathom, including WDL/root probing and UCI inspection commands
 - **Chess Variants**: Standard chess, Chess960/FRC, and DFRC start positions
 
@@ -83,7 +85,7 @@ This project draws inspiration from:
 - Singular extensions
 - Correction history
 - Lazy SMP search
-- Tunable search parameters exposed as UCI options
+- Tunable search parameters exposed as UCI options in optional tuning builds (`-Dtuning=true`)
 - Iterative deepening
 - Soft/hard time management
 
@@ -104,11 +106,12 @@ See [automation/README.md](automation/README.md) for details.
 
 ### Download Pre-built Binary
 
-Download the latest release from the [Releases](https://github.com/yourusername/Lambergar/releases) page.
+Download the latest release from the [Releases](https://github.com/jabolcni/Lambergar/releases) page.
 
 Choose the appropriate version:
 - **AVX2**: Best performance (modern CPUs)
 - **AVX-512**: Optional high-end x86-64-v4 build on supported CPUs
+- **Linux static AVX2**: Includes musl libc, for Linux systems where the regular build is incompatible with the installed glibc version
 
 ### Using with a GUI
 
@@ -137,11 +140,17 @@ quit                   # Exit engine
 
 ### Prerequisites
 
-- **Zig Compiler**: Version `0.15.1` or `0.16.0` ([Download](https://ziglang.org/download/))
-- **Python 3.8+**: For tuning scripts (optional)
+- **Zig Compiler**: Version `0.15.1`
+- **Python 3.10+**: For tuning scripts (optional)
 - **PyTorch**: For HCE tuning (optional)
 
-Note: the engine currently builds with both Zig `0.15.1` and `0.16.0`, but Zig `0.15.1` is recommended for benchmarking and releases because Zig `0.16.0` is significantly slower on this codebase.
+Note: `0.15.1` is a deliberate choice. Newer
+Zig releases (`0.16.0`+) ship with LLVM's loop vectorizer disabled
+compiler-wide to dodge a miscompilation bug
+([0.16.0 release notes](https://ziglang.org/download/0.16.0/release-notes.html#Loop-Vectorization-Disabled-to-Work-Around-Regression),
+expected to persist through `0.17.x`, resolving only in `0.18.x`). This
+project briefly built against `0.17.0-dev` (2026-08-14–16); SPRT measured a real cost of
+**Elo -6.87 ± 5.16**. 
 
 ### Build Commands
 
@@ -152,8 +161,8 @@ zig build
 # Build with an explicit Zig version
 "C:\path\to\zig.exe" build -Dtarget=x86_64-windows -Dcpu=x86_64_v3
 
-# Package release binaries with an explicit Zig executable
-python build_versions.py --zig "C:\path\to\zig.exe"
+# Build portable binaries and checksums in dist/
+python package_release.py --zig "C:\path\to\zig.exe"
 ```
 
 ### Build Targets
@@ -161,11 +170,14 @@ python build_versions.py --zig "C:\path\to\zig.exe"
 - **Windows AVX2**: `x86_64-windows`, `x86_64_v3`
 - **Windows AVX-512**: `x86_64-windows`, `x86_64_v4`
 - **Linux AVX2**: `x86_64-linux`, `x86_64_v3`
-- **macOS AVX2**: `x86_64-macos`, `x86_64_v3`
+- **Linux static AVX2**: `x86_64-linux-musl`, `x86_64_v3`
+- **Intel macOS AVX2**: `x86_64-macos`, `x86_64_v3`
 
 Notes:
 - NNUE currently uses x86-64 AVX2 inline assembly, so older x86-64 targets such as Vintage and POPCNT are not built.
 - Apple Silicon and generic aarch64 release binaries are currently skipped for the same reason.
+- Portable builds use an AVX2 NNUE fallback and do not require AVX-VNNI. Native builds retain the specialized AVX-VNNI routines when supported by the selected CPU.
+- Windows and Intel macOS binaries are cross-compiled; verify them on their target platforms before release.
 
 ---
 
@@ -184,6 +196,7 @@ Lambergar has been tested on the [CCRL](https://computerchess.org.uk/) rating li
 | v1.1 | Mar 2025 | 3306 ± 15 | 3338 ± 16 |
 | v1.2 | May 2025 | 3355 ± 17 | 3365 ± 15 |
 | v1.3 | Sep 2025 | 3380 ± 13 | 3443 ± 13 |
+| v1.5 | May 2026 | 3437 ± 15 | 3508 ± 14 |
 
 ---
 

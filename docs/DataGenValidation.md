@@ -81,7 +81,7 @@ info string datagen time_split play=99.79% (343.013s) save=0.14% (0.480s) other=
 Validation:
 
 ```bash
-D:\Ostalo\LambergarTesting\gitea\Lambergar-1>zig run src/datagen_validate.zig -- test10.bin --csv out.csv
+zig run src/datagen_validate.zig -- test10.bin --csv out.csv
 ```
 
 Output:
@@ -104,7 +104,7 @@ problematic games:
 CSV → PGN:
 
 ```bash
-D:\Ostalo\LambergarTesting\gitea\Lambergar-1>python3.12 tests/csv_to_pgn.py out.csv out.pgn
+python3.12 tests/csv_to_pgn.py out.csv out.pgn
 ```
 
 Output:
@@ -116,7 +116,7 @@ wrote PGN with 500 game(s) to out.pgn (skipped 0 games: [])
 Final PGN validation:
 
 ```bash
-D:\Ostalo\LambergarTesting\gitea\Lambergar-1>python3.12 tests/validate_pgn.py out.pgn
+python3.12 tests/validate_pgn.py out.pgn
 ```
 
 Output:

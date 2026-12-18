@@ -20,9 +20,9 @@ Important: the measured number is the strength loss of the modified engine relat
 
 Relevant code:
 
-- [src/search.zig](/home/student/tuner/Lambergar-1/src/search.zig:1401)
-- [src/position.zig](/home/student/tuner/Lambergar-1/src/position.zig:3151)
-- [src/movescorer.zig](/home/student/tuner/Lambergar-1/src/movescorer.zig:97)
+- [src/search.zig](../src/search.zig#L1401)
+- [src/position.zig](../src/position.zig#L3151)
+- [src/movescorer.zig](../src/movescorer.zig#L97)
 
 What the current qsearch does:
 
@@ -112,7 +112,7 @@ Practical ranking from strongest to weakest evidence so far:
 
 Relevant code:
 
-- [src/search.zig](/home/student/tuner/Lambergar-1/src/search.zig:1076)
+- [src/search.zig](../src/search.zig#L1076)
 
 Current result:
 
@@ -124,7 +124,7 @@ Current result:
 
 Relevant code:
 
-- [src/search.zig](/home/student/tuner/Lambergar-1/src/search.zig:1092)
+- [src/search.zig](../src/search.zig#L1092)
 
 Current result:
 
@@ -136,7 +136,7 @@ Current result:
 
 Relevant code:
 
-- [src/search.zig](/home/student/tuner/Lambergar-1/src/search.zig:1085)
+- [src/search.zig](../src/search.zig#L1085)
 
 Current result:
 
@@ -148,7 +148,7 @@ Current result:
 
 Relevant code:
 
-- [src/search.zig](/home/student/tuner/Lambergar-1/src/search.zig:1308)
+- [src/search.zig](../src/search.zig#L1308)
 
 Current result:
 
@@ -160,7 +160,7 @@ Current result:
 
 Relevant code:
 
-- [src/search.zig](/home/student/tuner/Lambergar-1/src/search.zig:1212)
+- [src/search.zig](../src/search.zig#L1212)
 
 Current result:
 
@@ -172,7 +172,7 @@ Current result:
 
 Relevant code:
 
-- [src/search.zig](/home/student/tuner/Lambergar-1/src/search.zig:1201)
+- [src/search.zig](../src/search.zig#L1201)
 
 Current result:
 
@@ -184,7 +184,7 @@ Current result:
 
 Relevant code:
 
-- [src/search.zig](/home/student/tuner/Lambergar-1/src/search.zig:1206)
+- [src/search.zig](../src/search.zig#L1206)
 
 Current result:
 
@@ -196,7 +196,7 @@ Current result:
 
 Relevant code:
 
-- [src/search.zig](/home/student/tuner/Lambergar-1/src/search.zig:1193)
+- [src/search.zig](../src/search.zig#L1193)
 
 Current result:
 
@@ -208,7 +208,7 @@ Current result:
 
 Relevant code:
 
-- [src/search.zig](/home/student/tuner/Lambergar-1/src/search.zig:1252)
+- [src/search.zig](../src/search.zig#L1252)
 
 Current result:
 
@@ -220,7 +220,7 @@ Current result:
 
 Relevant code:
 
-- [src/search.zig](/home/student/tuner/Lambergar-1/src/search.zig:1254)
+- [src/search.zig](../src/search.zig#L1254)
 
 Current result:
 
@@ -232,7 +232,7 @@ Current result:
 
 Relevant code:
 
-- [src/search.zig](/home/student/tuner/Lambergar-1/src/search.zig:1039)
+- [src/search.zig](../src/search.zig#L1039)
 
 Current result:
 
@@ -244,7 +244,7 @@ Current result:
 
 Relevant code:
 
-- [src/search.zig](/home/student/tuner/Lambergar-1/src/search.zig:997)
+- [src/search.zig](../src/search.zig#L997)
 
 Current result:
 
@@ -256,8 +256,8 @@ Current result:
 
 Relevant code:
 
-- [src/search.zig](/home/student/tuner/Lambergar-1/src/search.zig:991)
-- [src/search.zig](/home/student/tuner/Lambergar-1/src/search.zig:1468)
+- [src/search.zig](../src/search.zig#L991)
+- [src/search.zig](../src/search.zig#L1468)
 
 Current result:
 
@@ -271,7 +271,7 @@ Current result:
 
 Relevant code:
 
-- [src/movescorer.zig](/home/student/tuner/Lambergar-1/src/movescorer.zig:46)
+- [src/movescorer.zig](../src/movescorer.zig#L46)
 
 Current result:
 
@@ -283,7 +283,7 @@ Current result:
 
 Relevant code:
 
-- [src/movescorer.zig](/home/student/tuner/Lambergar-1/src/movescorer.zig:46)
+- [src/movescorer.zig](../src/movescorer.zig#L46)
 
 Current result:
 
@@ -295,7 +295,7 @@ Current result:
 
 Relevant code:
 
-- [src/movescorer.zig](/home/student/tuner/Lambergar-1/src/movescorer.zig:46)
+- [src/movescorer.zig](../src/movescorer.zig#L46)
 
 Current result:
 
@@ -307,8 +307,8 @@ Current result:
 
 Relevant code:
 
-- [src/search.zig](/home/student/tuner/Lambergar-1/src/search.zig:1398)
-- [src/history.zig](/home/student/tuner/Lambergar-1/src/history.zig:272)
+- [src/search.zig](../src/search.zig#L1398)
+- [src/history.zig](../src/history.zig#L272)
 
 Current result:
 
@@ -323,7 +323,7 @@ Current result:
 
 Relevant code:
 
-- [src/search.zig](/home/student/tuner/Lambergar-1/src/search.zig:1403)
+- [src/search.zig](../src/search.zig#L1403)
 
 Current result:
 

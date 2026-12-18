@@ -1,5 +1,7 @@
 # Automated HCE Tuning Pipeline
 
+For v1.6, the current pipeline entry point is `python3 automation/tune_hce.py --help`. The stage-specific module names below describe the earlier pipeline. Search tuning tools use `zig build -Dtuning=true`.
+
 This directory contains scripts for fully automating the tuning of Lambergar's HCE parameters.
 
 ## Prerequisites
@@ -118,10 +120,6 @@ Edit `automation/config.py` to adjust:
 
 ## Troubleshooting
 
-**"fastchess not found"**
-- Ensure `fastchess` binary is in the project root directory
-- Or update `FASTCHESS_BIN` in `config.py`
-
 **"Fast loader library not available"**
 - The pipeline automatically rebuilds it, but you can manually build with:
   ```bash
@@ -187,12 +185,4 @@ python tuner/train_hce_torch.py \
 ```bash
 tensorboard --logdir=runs
 ```
-
-## Notes
-
-- All stages use early stopping to prevent overfitting
-- Learning rate is automatically reduced on plateau
-- Phase distribution is balanced during data loading
-- Positions are filtered by quality (min legal moves, material balance)
-- The pipeline is designed to run unattended for hours/days
 

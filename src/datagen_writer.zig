@@ -163,7 +163,7 @@ pub const Bin40Writer = struct {
     }
 
     pub fn encode_move16(pos: *const Position, mv: Move) u16 {
-        // Stockfish packed move: to in low 6, from in next 6, promo in bits 12-13, flags in bits 14-15
+        // packed move: to in low 6, from in next 6, promo in bits 12-13, flags in bits 14-15
         var code: u16 = 0;
         const from_sq: u6 = mv.from;
         var to_sq: u6 = mv.to;
@@ -447,7 +447,7 @@ pub const BinHceWriter = struct {
         game_result: i8,
         feats: *const tuner.Tuner,
     ) !void {
-        const TUNER_FIELDS = std.meta.fields(tuner.Tuner);
+        const TUNER_FIELDS = comptime std.meta.fields(tuner.Tuner);
         const feature_size = comptime blk: {
             var s: usize = 0;
             for (TUNER_FIELDS) |f| {

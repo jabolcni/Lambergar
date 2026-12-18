@@ -12,7 +12,7 @@ const Color = position.Color;
 const Piece = position.Piece;
 const MoveList = lists.MoveList;
 
-// Test result structure
+/// Test result structure
 pub const TestResult = struct {
     passed: u32 = 0,
     failed: u32 = 0,
@@ -45,9 +45,9 @@ pub const TestResult = struct {
     }
 };
 
-// Evaluation consistency tests
+/// Evaluation consistency tests
 pub const EvalTests = struct {
-    // Test that evaluation is symmetric: eval(pos) == -eval(flip(pos))
+    /// Test that evaluation is symmetric: eval(pos) == -eval(flip(pos))
     pub fn test_eval_symmetry(writer: anytype) !TestResult {
         var result = TestResult{};
 
@@ -57,6 +57,7 @@ pub const EvalTests = struct {
             "8/2p5/3p4/KP5r/1R3p1k/8/4P1P1/8 w - - 0 1", // Endgame position
             "r3k2r/Pppp1ppp/1b3nbN/nP6/BBP1P3/q4N2/Pp1P2PP/R2Q1RK1 w kq - 0 1", // Complex position
             "rnbq1k1r/pp1Pbppp/2p5/8/2B5/8/PPP1NnPP/RNBQK2R w KQ - 1 8", // Tactical position
+            "rnbqkbnr/pppppppp/8/8/4P3/8/PPPP1PPP/RNBQKBNR b KQkq e3 0 1", // Black to move, en passant
         };
 
         for (test_fens) |fen| {
@@ -67,20 +68,25 @@ pub const EvalTests = struct {
                 continue;
             };
 
-            // Get evaluation from white's perspective
-            const eval_white = pos.eval.eval(&pos, Color.White);
+            const eval_white = if (pos.side_to_play == Color.White)
+                pos.eval.eval(&pos, Color.White)
+            else
+                -pos.eval.eval(&pos, Color.Black);
 
-            // Flip the position (swap colors)
+            // Flip ranks and colors, including side to move and FEN metadata.
             var flipped_pos = Position.new();
-            const flipped_fen = try flip_fen(fen);
+            var flipped_buf: [128]u8 = undefined;
+            const flipped_fen = try flip_fen(fen, &flipped_buf);
             _ = flipped_pos.set(flipped_fen) catch {
                 try writer.print("  ✗ Failed to parse flipped FEN\n", .{});
                 result.add_fail();
                 continue;
             };
 
-            // Get evaluation from black's perspective (which is now white in flipped position)
-            const eval_flipped = flipped_pos.eval.eval(&flipped_pos, Color.White);
+            const eval_flipped = if (flipped_pos.side_to_play == Color.White)
+                flipped_pos.eval.eval(&flipped_pos, Color.White)
+            else
+                -flipped_pos.eval.eval(&flipped_pos, Color.Black);
 
             // They should be negatives of each other (within small tolerance for rounding)
             const diff = @abs(eval_white + eval_flipped);
@@ -95,7 +101,7 @@ pub const EvalTests = struct {
         return result;
     }
 
-    // Test that evaluations are within bounds
+    /// Test that evaluations are within bounds
     pub fn test_eval_bounds(writer: anytype) !TestResult {
         var result = TestResult{};
 
@@ -120,6 +126,7 @@ pub const EvalTests = struct {
             };
 
             const eval_white = pos.eval.eval(&pos, Color.White);
+            pos.history[pos.game_ply].accumulator.computed_score = false;
             const eval_black = pos.eval.eval(&pos, Color.Black);
 
             // Check bounds
@@ -134,7 +141,7 @@ pub const EvalTests = struct {
         return result;
     }
 
-    // Test HCE feature extraction consistency
+    /// Test HCE feature extraction consistency
     pub fn test_hce_features(writer: anytype) !TestResult {
         var result = TestResult{};
 
@@ -176,13 +183,76 @@ pub const EvalTests = struct {
         return result;
     }
 
-    // Helper function to flip a FEN string (swap colors)
-    fn flip_fen(fen: []const u8) ![]const u8 {
-        // This is a simplified version
-        _ = fen;
-        return "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1"; // Placeholder
+    /// Mirror ranks and exchange colors, keeping files and move counters.
+    fn flip_fen(fen: []const u8, out: *[128]u8) ![]const u8 {
+        var fields = std.mem.tokenizeScalar(u8, fen, ' ');
+        const board = fields.next() orelse return error.InvalidFen;
+        const side = fields.next() orelse return error.InvalidFen;
+        const castling = fields.next() orelse return error.InvalidFen;
+        const ep = fields.next() orelse return error.InvalidFen;
+        const halfmove = fields.next() orelse return error.InvalidFen;
+        const fullmove = fields.next() orelse return error.InvalidFen;
+        if (fields.next() != null or side.len != 1) return error.InvalidFen;
+
+        var ranks: [8][]const u8 = undefined;
+        var rank_count: usize = 0;
+        var rank_iter = std.mem.splitScalar(u8, board, '/');
+        while (rank_iter.next()) |rank| {
+            if (rank_count == ranks.len) return error.InvalidFen;
+            ranks[rank_count] = rank;
+            rank_count += 1;
+        }
+        if (rank_count != ranks.len) return error.InvalidFen;
+
+        var len: usize = 0;
+        for (0..8) |rank_index| {
+            if (rank_index != 0) {
+                if (len == out.len) return error.NoSpaceLeft;
+                out[len] = '/';
+                len += 1;
+            }
+            for (ranks[7 - rank_index]) |piece| {
+                if (len == out.len) return error.NoSpaceLeft;
+                out[len] = if (std.ascii.isUpper(piece)) std.ascii.toLower(piece) else std.ascii.toUpper(piece);
+                len += 1;
+            }
+        }
+
+        var flipped_castling: [16]u8 = undefined;
+        if (castling.len > flipped_castling.len) return error.InvalidFen;
+        for (castling, 0..) |right, index| {
+            flipped_castling[index] = if (std.ascii.isUpper(right)) std.ascii.toLower(right) else std.ascii.toUpper(right);
+        }
+
+        var flipped_ep: [2]u8 = undefined;
+        const ep_field: []const u8 = if (std.mem.eql(u8, ep, "-")) "-" else blk: {
+            if (ep.len != 2 or ep[1] < '1' or ep[1] > '8') return error.InvalidFen;
+            flipped_ep = .{ ep[0], '9' - (ep[1] - '0') };
+            break :blk &flipped_ep;
+        };
+        const flipped_side: u8 = switch (side[0]) {
+            'w' => 'b',
+            'b' => 'w',
+            else => return error.InvalidFen,
+        };
+        const suffix = try std.fmt.bufPrint(out[len..], " {c} {s} {s} {s} {s}", .{
+            flipped_side, flipped_castling[0..castling.len], ep_field, halfmove, fullmove,
+        });
+        return out[0 .. len + suffix.len];
     }
 };
+
+test "FEN color flip preserves position metadata" {
+    var buffer: [128]u8 = undefined;
+    const flipped = try EvalTests.flip_fen(
+        "rnbqkbnr/pppppppp/8/8/4P3/8/PPPP1PPP/RNBQKBNR b KQkq e3 0 1",
+        &buffer,
+    );
+    try std.testing.expectEqualStrings(
+        "rnbqkbnr/pppp1ppp/8/4p3/8/8/PPPPPPPP/RNBQKBNR w kqKQ e6 0 1",
+        flipped,
+    );
+}
 
 pub const NNUETests = struct {
     fn accumulators_equal(a: nnue.Accumulator, b: nnue.Accumulator) bool {
@@ -202,10 +272,11 @@ pub const NNUETests = struct {
             return false;
         }
 
-        const eval_white_full = nnue.evaluate(full, Color.White);
-        const eval_white_inc = nnue.evaluate(inc, Color.White);
-        const eval_black_full = nnue.evaluate(full, Color.Black);
-        const eval_black_inc = nnue.evaluate(inc, Color.Black);
+        const bucket = nnue.get_layer_stack_bucket(pos);
+        const eval_white_full = nnue.evaluate(full, Color.White, bucket);
+        const eval_white_inc  = nnue.evaluate(inc,  Color.White, bucket);
+        const eval_black_full = nnue.evaluate(full, Color.Black, bucket);
+        const eval_black_inc  = nnue.evaluate(inc,  Color.Black, bucket);
         if (eval_white_full != eval_white_inc or eval_black_full != eval_black_inc) {
             try writer.print("  ✗ NNUE eval mismatch at {s}, ply={d}, white {d}!={d}, black {d}!={d}\n", .{
                 label, pos.game_ply, eval_white_full, eval_white_inc, eval_black_full, eval_black_inc,
@@ -283,8 +354,12 @@ pub const NNUETests = struct {
     }
 };
 
-// Main test runner
+/// Main test runner
 pub fn run_all_tests(writer: anytype) !bool {
+    try nnue.embed_and_init();
+    nnue.engine_loaded_net = true;
+    nnue.engine_using_nnue = true;
+
     try writer.print("\n=== Running Engine Validation Tests ===\n\n", .{});
 
     var all_passed = true;
@@ -318,7 +393,7 @@ pub fn run_all_tests(writer: anytype) !bool {
     return all_passed;
 }
 
-// Export HCE features for a position (for validation scripts)
+/// Export HCE features for a position (for validation scripts)
 pub fn export_hce_features(pos: *Position, writer: anytype) !void {
     // Save current NNUE state and force HCE mode
     const saved_nnue_state = nnue.engine_using_nnue;

@@ -7,10 +7,10 @@ from contextlib import contextmanager
 
 # Paths based on your provided directory
 SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
-EXE_PATH = os.path.normpath(os.path.join(SCRIPT_DIR, "../zig-out/bin/lambergar.exe"))
+EXE_PATH = os.path.normpath(os.path.join(SCRIPT_DIR, "../zig-out/bin/lambergar" + (".exe" if os.name == "nt" else "")))
 EPD_FILE = os.path.join(SCRIPT_DIR, "tb_sm.epd") # by Sergei S. Markoff, https://www.talkchess.com/forum/viewtopic.php?t=60244
 #EPD_FILE = os.path.join(SCRIPT_DIR, "endgame_positions.epd")
-SYZYGY_PATH = r"C:/Users/janezp/Downloads/syzygy"  # Forward slashes
+SYZYGY_PATH = os.environ.get("SYZYGY_PATH", "syzygy")  # Forward slashes
 LOG_FILE = os.path.join(SCRIPT_DIR, "test_endgame_probing.log")
 
 # Custom class to write output to both console and log file

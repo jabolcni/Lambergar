@@ -25,6 +25,7 @@ mkdir -p zig-out/lib
 echo "Compiling for $OS..."
 zig build-lib src/binhce_loader.zig \
     -dynamic \
+    -lc \
     -O ReleaseFast \
     -femit-bin=zig-out/lib/binhce_loader.$LIB_EXT
 

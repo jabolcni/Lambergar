@@ -14,7 +14,7 @@ This suite provides multi-layered validation covering:
 ### Prerequisites
 
 - Compiled Lambergar engine (`lamb.exe` or `lambergar`)
-- Python 3.7+ (for validation scripts)
+- Python 3.10+ (for validation scripts)
 - Zig 0.15.1 (for building with tests)
 
 ### Running Tests
@@ -47,8 +47,8 @@ python tests/validate_engine.py --engine ./lamb.exe --output results.json
 python tests/datagen_validator.py --binhce dataset.binhce --engine ./lamb.exe --sample 1000
 
 **Baselines**: 
-- **bench** (NNUE): 6,314,915 nodes @ depth 12
-- **benchhce** (HCE): 7,703,679 nodes @ depth 12
+- **bench** (NNUE): 4,795,555 nodes @ depth 12
+- **benchhce** (HCE): 5,030,844 nodes @ depth 12
 
 **Metrics**:
 - Total nodes (must match exactly)
@@ -231,8 +231,8 @@ jobs:
 |------|--------|-----------|
 | Perft | Node count match | 100% |
 | Perft-long | Completion | Success |
-| Bench (NNUE) | Node count | 6,314,915 |
-| BenchHCE | Node count | 7,703,679 |
+| Bench (NNUE) | Node count | 4,795,555 |
+| BenchHCE | Node count | 5,030,844 |
 | Bench | NPS | ±2% of baseline |
 | Eval Symmetry | Violations | 0 |
 | Eval Bounds | Out-of-bounds | 0 |

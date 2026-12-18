@@ -156,6 +156,8 @@ pub fn perft_with_stats(comptime color: Color, pos: *Position, depth: u4) perft_
 }
 
 pub fn perft(comptime color: Color, pos: *Position, depth: u4) u64 {
+    if (depth == 0) return 1;
+
     var nodes: u64 = 0;
 
     const opp = if (color == Color.White) Color.Black else Color.White;
@@ -191,6 +193,11 @@ pub fn perft_test_div(pos: *Position, depth: u4) void {
 }
 
 pub fn perft_div(comptime color: Color, pos: *Position, depth: u4) void {
+    if (depth == 0) {
+        std.debug.print("Moves: 0\nNodes: 1\n", .{});
+        return;
+    }
+
     var nodes: u64 = 0;
     var branch: u64 = 0;
     const opp = if (color == Color.White) Color.Black else Color.White;

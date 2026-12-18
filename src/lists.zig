@@ -57,13 +57,26 @@ pub const MoveScore = struct {
     score: i32 = 0,
 };
 
+pub const QuietHist = struct {
+    sc_hist: i32 = 0,
+    cm_hist: i32 = 0,
+    full_hist: i32 = 0,
+};
+
 pub const MoveScoreList = struct {
     items: [MAX_MOVES]MoveScore = undefined,
+    quiet_hists: [MAX_MOVES]QuietHist = undefined,
     count: usize = 0,
 
     pub fn append(self: *MoveScoreList, move: Move, score: i32) void {
         //if (self.count >= position.MAX_MOVES) return error.Overflow;
         self.items[self.count] = .{ .move = move, .score = score };
+        self.count += 1;
+    }
+
+    pub fn append_quiet(self: *MoveScoreList, move: Move, score: i32, sc_hist: i32, cm_hist: i32, full_hist: i32) void {
+        self.items[self.count] = .{ .move = move, .score = score };
+        self.quiet_hists[self.count] = .{ .sc_hist = sc_hist, .cm_hist = cm_hist, .full_hist = full_hist };
         self.count += 1;
     }
 };

@@ -1,0 +1,8 @@
+# Optional tooling dependencies; not required by the engine.
+python-chess
+numpy
+scipy
+pandas
+matplotlib
+optuna>=4.4
+# Install PyTorch for your CPU/CUDA environment separately when training HCE.

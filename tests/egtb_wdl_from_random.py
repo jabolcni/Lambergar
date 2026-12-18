@@ -10,7 +10,7 @@ from contextlib import contextmanager
 SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
 EXE_PATH = os.path.normpath(os.path.join(SCRIPT_DIR, "../zig-out/bin/lambergar"))
 EPD_FILE = os.path.join(SCRIPT_DIR, "endgame_positions.epd")  # Your generated EPD file
-SYZYGY_PATH = "/home/student/tuner/tables"
+SYZYGY_PATH = os.environ.get("SYZYGY_PATH", "syzygy")
 LOG_FILE = os.path.join(SCRIPT_DIR, "test_endgame_probing.log")
 
 # Custom class to write output to both console and log file

@@ -226,7 +226,7 @@ class EndgamePositionGenerator:
 
 def main():
     # Configuration
-    SYZYGY_PATH = r"C:/Users/janezp/Downloads/syzygy"
+    SYZYGY_PATH = os.environ.get("SYZYGY_PATH", "syzygy")
     OUTPUT_FILE = "endgame_positions.epd"
     NUM_POSITIONS = 1000
     MAX_PIECES = 5

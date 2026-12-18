@@ -18,17 +18,13 @@ zig build -Dtarget=x86_64-linux --release=fast -Dcpu=x86_64_v3 --prefix "lamberg
 
 **Output Location:**
 ```
-D:\Ostalo\LambergarTesting\gitea\Lambergar-1\lambergar-x86_64-linux-AVX2\bin\lambergar
+C:\path\to\Lambergar\lambergar-x86_64-linux-AVX2\bin\lambergar
 ```
 
 ### Other Build Variants
 
 ```bash
-# Vintage (older CPUs, no AVX)
-zig build -Dtarget=x86_64-linux --release=fast -Dcpu=x86_64 --prefix "lambergar-x86_64-linux-vintage"
-
-# POPCNT (modern CPUs without AVX2)
-zig build -Dtarget=x86_64-linux --release=fast -Dcpu=x86_64_v2 --prefix "lambergar-x86_64-linux-popcnt"
+# Vintage and POPCNT builds are not supported by the current NNUE; AVX2 is required.
 
 # AVX2 (best performance)
 zig build -Dtarget=x86_64-linux --release=fast -Dcpu=x86_64_v3 --prefix "lambergar-x86_64-linux-AVX2"
@@ -42,14 +38,14 @@ zig build -Dtarget=x86_64-linux --release=fast -Dcpu=x86_64_v3 --prefix "lamberg
 
 ```powershell
 # Copy from build output to WSL filesystem
-copy "D:\Ostalo\LambergarTesting\gitea\Lambergar-1\lambergar-x86_64-linux-AVX2\bin\lambergar" "\\wsl.localhost\Ubuntu\home\janezp\fastchess\fastchess-linux-x86-64\"
+copy "C:\path\to\Lambergar\lambergar-x86_64-linux-AVX2\bin\lambergar" "\\wsl.localhost\Ubuntu\home\USER\fastchess\fastchess-linux-x86-64\"
 ```
 
 **Alternative using WSL path:**
 
 ```bash
 # From WSL terminal
-cp /mnt/d/Ostalo/LambergarTesting/gitea/Lambergar-1/lambergar-x86_64-linux-AVX2/bin/lambergar ~/fastchess/fastchess-linux-x86-64/
+cp /mnt/c/path/to/Lambergar/lambergar-x86_64-linux-AVX2/bin/lambergar ~/fastchess/fastchess-linux-x86-64/
 ```
 
 ### 2. Make Executable
@@ -146,7 +142,7 @@ zig build -Dtarget=x86_64-linux --release=fast -Dcpu=x86_64_v3 --prefix "lamberg
 
 ```powershell
 # From Windows PowerShell
-copy "D:\Ostalo\LambergarTesting\gitea\Lambergar-1\lambergar-x86_64-linux-AVX2\bin\lambergar" "\\wsl.localhost\Ubuntu\home\janezp\fastchess\fastchess-linux-x86-64\"
+copy "C:\path\to\Lambergar\lambergar-x86_64-linux-AVX2\bin\lambergar" "\\wsl.localhost\Ubuntu\home\USER\fastchess\fastchess-linux-x86-64\"
 ```
 
 ### 3. Test on Linux

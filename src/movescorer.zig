@@ -5,6 +5,7 @@ const attacks = @import("attacks.zig");
 const bb = @import("bitboard.zig");
 const history = @import("history.zig");
 const lists = @import("lists.zig");
+const compat_timer = @import("timer.zig");
 
 const Move = position.Move;
 const Position = position.Position;
@@ -49,8 +50,6 @@ pub fn score_move(pos: *Position, search: *Search, opp_threats: u64, move_list: 
     const killer1 = search.mv_killer[search.ply][0];
     const killer2 = search.mv_killer[search.ply][1];
     const counter = history.get_counter_move(search);
-    const salt_u32: u32 = ((@as(u32, @truncate(pos.hash))) ^ search.seed) & 31;
-    const salt: i32 = @as(i32, @intCast(salt_u32)) - 16;
     const board = &pos.board;
     const side: u4 = if (color == Color.White) Color.White.toU4() else Color.Black.toU4();
     const continuations = history.make_ordering_continuations(search);
@@ -95,11 +94,10 @@ pub fn score_move(pos: *Position, search: *Search, opp_threats: u64, move_list: 
                 // 138.56 +/- 17.06 Elo in a 2+0.02 test, making it one of the
                 // single strongest move-ordering features measured so far.
                 const piece = board[move.from];
-                score = history.quiet_order_score(search, opp_threats, side, continuations, piece, move);
+                const qh = history.quiet_order_score_with_hist(search, opp_threats, side, continuations, piece, move);
+                score_list.append_quiet(move, qh.score, qh.sc_hist, qh.cm_hist, qh.full_hist);
+                continue;
             }
-
-            // Tiny per-thread perturbation to diversify helper ordering (Lazy SMP)
-            score += salt;
         }
 
         score_list.append(move, score);
@@ -110,8 +108,6 @@ pub fn score_move_defer_quiets(pos: *Position, search: *Search, opp_threats: u64
     const killer1 = search.mv_killer[search.ply][0];
     const killer2 = search.mv_killer[search.ply][1];
     const counter = history.get_counter_move(search);
-    const salt_u32: u32 = ((@as(u32, @truncate(pos.hash))) ^ search.seed) & 31;
-    const salt: i32 = @as(i32, @intCast(salt_u32)) - 16;
     const board = &pos.board;
 
     for (0..move_list.count) |i| {
@@ -134,11 +130,11 @@ pub fn score_move_defer_quiets(pos: *Position, search: *Search, opp_threats: u64
         } else if (move.is_promotion()) {
             score = promotion_score(move.flags);
         } else if (move.equal(killer1)) {
-            score = SortKiller1 + salt;
+            score = SortKiller1;
         } else if (move.equal(killer2)) {
-            score = SortKiller2 + salt;
+            score = SortKiller2;
         } else if (move.equal(counter)) {
-            score = sortCounter + salt;
+            score = sortCounter;
         } else {
             score = SortPendingQuiet;
         }
@@ -148,8 +144,6 @@ pub fn score_move_defer_quiets(pos: *Position, search: *Search, opp_threats: u64
 }
 
 pub fn score_deferred_quiets(pos: *Position, search: *Search, opp_threats: u64, score_list: *MoveScoreList, start: usize, comptime color: Color) void {
-    const salt_u32: u32 = ((@as(u32, @truncate(pos.hash))) ^ search.seed) & 31;
-    const salt: i32 = @as(i32, @intCast(salt_u32)) - 16;
     const board = &pos.board;
     const side: u4 = if (color == Color.White) Color.White.toU4() else Color.Black.toU4();
     const continuations = history.make_ordering_continuations(search);
@@ -158,7 +152,7 @@ pub fn score_deferred_quiets(pos: *Position, search: *Search, opp_threats: u64, 
         if (score_list.items[i].score != SortPendingQuiet) continue;
         const move = score_list.items[i].move;
         const piece = board[move.from];
-        score_list.items[i].score = history.quiet_order_score(search, opp_threats, side, continuations, piece, move) + salt;
+        score_list.items[i].score = history.quiet_order_score(search, opp_threats, side, continuations, piece, move);
     }
 }
 
@@ -187,7 +181,7 @@ pub fn score_noisy_moves(pos: *Position, search: *Search, opp_threats: u64, move
     }
 }
 
-pub fn get_next_best(score_list: *MoveScoreList, i: usize) Move {
+fn get_next_best_impl(score_list: *MoveScoreList, i: usize, comptime with_quiet_hist: bool) Move {
     // Use local variables for better register allocation
     var best_j = i;
     var max_score = score_list.items[i].score;
@@ -233,9 +227,20 @@ pub fn get_next_best(score_list: *MoveScoreList, i: usize) Move {
     // Swap if needed
     if (best_j != i) {
         std.mem.swap(lists.MoveScore, &score_list.items[best_j], &score_list.items[i]);
+        if (with_quiet_hist) {
+            std.mem.swap(lists.QuietHist, &score_list.quiet_hists[best_j], &score_list.quiet_hists[i]);
+        }
     }
 
     return score_list.items[i].move;
+}
+
+pub fn get_next_best(score_list: *MoveScoreList, i: usize) Move {
+    return get_next_best_impl(score_list, i, false);
+}
+
+pub fn get_next_best_quiet(score_list: *MoveScoreList, i: usize) Move {
+    return get_next_best_impl(score_list, i, true);
 }
 
 pub inline fn score_implies_nonnegative_capture_see(move: Move, score: i32) bool {
@@ -458,4 +463,87 @@ pub inline fn see_value(pos: *Position, move: Move, prune_positive: bool) i32 {
     }
 
     return gain[0];
+}
+
+fn print_microbench_result(writer: anytype, name: []const u8, total_ops: usize, nanos: u64, checksum: i64) !void {
+    const ns_per_op = @as(f64, @floatFromInt(nanos)) / @as(f64, @floatFromInt(total_ops));
+    try writer.print("{s}: {d} ops, {d:.2} ns/op, checksum {d}\n", .{ name, total_ops, ns_per_op, checksum });
+}
+
+// SEE is called once per capture candidate during move ordering (every
+// capture at every node, not just moves actually played) plus several times
+// more for SEE-based pruning gates in the main search loop and quiescence.
+// It has its own attacker-resolution loop (sliding-piece attack lookups per
+// exchange step), unlike the O(1) history-table lookups next to it in
+// score_move, so it's worth measuring in isolation.
+pub fn microbench(allocator: std.mem.Allocator, iterations: usize, writer: anytype) !void {
+    // Positions chosen for a mix of capture density/complexity: quiet capture
+    // trades, a queen sac tactic, a loaded middlegame, and a simple endgame.
+    const fens = [_][]const u8{
+        "r3k2r/p1ppqpb1/bn2pnp1/3PN3/1p2P3/2N2Q1p/PPPBBPPP/R3K2R w KQkq - 0 1",
+        "rnbq1k1r/pp1Pbppp/2p5/8/2B5/8/PPP1NnPP/RNBQK2R w KQ - 1 8",
+        "2r2rk1/1p1bq3/p3p2p/3pPpp1/1P1Q4/P7/2P2PPP/2R1RBK1 b - - 0 1",
+        "r3k2r/Pppp1ppp/1b3nbN/nP6/BBP1P3/q4N2/Pp1P2PP/R2Q1RK1 w kq - 0 1",
+        "4rrk1/pp1n3p/3q2pQ/2p1pb2/2PP4/2P3N1/P2B2PP/4RRK1 b - - 7 19",
+        // Stacked batteries on d5/e5 to exercise multi-step exchange sequences.
+        "3r2k1/8/8/3n4/3R4/3Q4/3R4/3K4 b - - 0 1",
+        "4k3/4r3/4q3/4p3/4R3/4Q3/4R3/4K3 w - - 0 1",
+    };
+
+    const positions = try allocator.alloc(Position, fens.len);
+    defer allocator.free(positions);
+    const move_lists = try allocator.alloc(MoveList, fens.len);
+    defer allocator.free(move_lists);
+    const capture_lists = try allocator.alloc(MoveList, fens.len);
+    defer allocator.free(capture_lists);
+
+    var total_captures: usize = 0;
+    for (fens, 0..) |fen, idx| {
+        positions[idx] = Position.new();
+        try positions[idx].set(fen);
+        move_lists[idx] = .{};
+        if (positions[idx].side_to_play == .White) {
+            positions[idx].generate_legals(.White, &move_lists[idx]);
+        } else {
+            positions[idx].generate_legals(.Black, &move_lists[idx]);
+        }
+        capture_lists[idx] = .{};
+        for (0..move_lists[idx].count) |i| {
+            const m = move_lists[idx].moves[i];
+            // Match score_move()'s real call pattern: promotion-captures are scored
+            // via promotion_score() and never reach see_value(prune_positive=true).
+            if (m.is_capture() and !m.is_promotion_with_capture()) capture_lists[idx].append(m);
+        }
+        total_captures += capture_lists[idx].count;
+    }
+
+    try writer.print("SEE microbench: {d} positions, {d} total capture moves, {d} iterations\n", .{ fens.len, total_captures, iterations });
+
+    var checksum: i64 = 0;
+    var timer = try compat_timer.Timer.start();
+    for (0..iterations) |_| {
+        for (0..positions.len) |idx| {
+            for (0..capture_lists[idx].count) |i| {
+                const m = capture_lists[idx].moves[i];
+                const v = see_value(&positions[idx], m, true);
+                checksum += v;
+                std.mem.doNotOptimizeAway(v);
+            }
+        }
+    }
+    try print_microbench_result(writer, "see_value", iterations * total_captures, timer.read(), checksum);
+
+    checksum = 0;
+    timer = try compat_timer.Timer.start();
+    for (0..iterations) |_| {
+        for (0..positions.len) |idx| {
+            for (0..capture_lists[idx].count) |i| {
+                const m = capture_lists[idx].moves[i];
+                const ok = see_ge(&positions[idx], m, 0);
+                checksum += @intFromBool(ok);
+                std.mem.doNotOptimizeAway(ok);
+            }
+        }
+    }
+    try print_microbench_result(writer, "see_ge", iterations * total_captures, timer.read(), checksum);
 }

@@ -3,6 +3,8 @@ const bb = @import("bitboard.zig");
 const searcher = @import("search.zig");
 const position = @import("position.zig");
 const lists = @import("lists.zig");
+const zobrist = @import("zobrist.zig");
+const search_params = @import("search_params.zig");
 
 const Search = searcher.Search;
 const Move = position.Move;
@@ -13,7 +15,7 @@ const Position = position.Position;
 
 const MoveList = lists.MoveList;
 const PieceList = lists.PieceList;
-const ContinuationEntry = *[position.NPIECES][64]i32;
+const ContinuationEntry = *[12][64]i16;
 pub const max_histroy = 1300;
 const history_divider = 7000;
 
@@ -21,12 +23,6 @@ pub const CORRHIST_SIZE = 16384;
 const MAX_CORRHIST = 16384;
 const CORRHIST_GRAIN = 256;
 const CORRHIST_WEIGHT_SCALE = 1024; // 2^10
-const CONT_CORR_WEIGHT = 2;
-const PAWN_CORR_WEIGHT = 4;
-const NON_PAWN_CORR_WEIGHT = 6;
-const MAJOR_CORR_WEIGHT = 4;
-const MINOR_CORR_WEIGHT = 4;
-const OPP_MOVE_CORR_WEIGHT = 2;
 const CAPT_HISTORY_DIVIDER = 8192;
 pub const MULTICUT_CORR_LIMIT = MAX_CORRHIST / 4;
 
@@ -47,6 +43,7 @@ pub const QuietHistoryScores = struct {
 const CorrIndexes = struct {
     side: usize,
     pawn: usize,
+    king_pawn: usize,
     white_non_pawn: usize,
     black_non_pawn: usize,
     major: usize,
@@ -55,6 +52,11 @@ const CorrIndexes = struct {
 
 pub fn histoy_bonus(_entry: *i32, bonus: i32) void {
     _entry.* += bonus - @divTrunc(_entry.* * @as(i32, @intCast(@abs(bonus))), history_divider);
+}
+
+pub fn histoy_bonus_i16(_entry: *i16, bonus: i32) void {
+    const curr: i32 = _entry.*;
+    _entry.* = @intCast(curr + bonus - @divTrunc(curr * @as(i32, @intCast(@abs(bonus))), history_divider));
 }
 
 inline fn move_threat_flags(opp_threats: u64, move: Move) struct { threat_from: usize, threat_to: usize } {
@@ -166,16 +168,16 @@ pub fn update_capture_history(search: *Search, pos: *Position, opp_threats: u64,
     }
 }
 
-inline fn continuation_entry_score(entry: ?ContinuationEntry, piece_u4: u4, move_to: u6) i32 {
+inline fn continuation_entry_score(entry: ?ContinuationEntry, piece_idx: usize, move_to: u6) i32 {
     if (entry) |cont_entry| {
-        return cont_entry[piece_u4][move_to];
+        return @as(i32, cont_entry[piece_idx][move_to]);
     }
     return 0;
 }
 
 inline fn update_continuation_entry(entry: ?ContinuationEntry, piece: Piece, move_to: u6, bonus: i32) void {
     if (entry) |cont_entry| {
-        histoy_bonus(&cont_entry[piece.toU4()][move_to], bonus);
+        histoy_bonus_i16(&cont_entry[piece.compact_idx()][move_to], bonus);
     }
 }
 
@@ -184,11 +186,31 @@ inline fn update_continuation_offset(search: *Search, move: Move, piece: Piece, 
     update_continuation_entry(search.continuation_entry(offset), piece, move.to, bonus);
 }
 
+var king_zobrist_keys: [2][64]u64 = undefined;
+// Helper search threads can reach correction history concurrently on their first
+// search. Once publishes the completed copy before any thread reads it.
+var king_zobrist_keys_once = std.once(init_king_zobrist_keys);
+
+fn init_king_zobrist_keys() void {
+    for (0..64) |i| {
+        king_zobrist_keys[0][i] = zobrist.zobrist_table[Piece.WHITE_KING.toU4()][i];
+        king_zobrist_keys[1][i] = zobrist.zobrist_table[Piece.BLACK_KING.toU4()][i];
+    }
+}
+
+fn king_pawn_corr_hash(pos: *Position) u64 {
+    king_zobrist_keys_once.call();
+    const white_king_sq = bb.get_ls1b_index(pos.piece_bb[Piece.WHITE_KING.toU4()]);
+    const black_king_sq = bb.get_ls1b_index(pos.piece_bb[Piece.BLACK_KING.toU4()]);
+    return pos.pawn_hash ^ king_zobrist_keys[0][white_king_sq] ^ king_zobrist_keys[1][black_king_sq];
+}
+
 inline fn get_corr_indexes(pos: *Position) CorrIndexes {
     const mask: u64 = CORRHIST_SIZE - 1;
     return .{
         .side = pos.side_to_play.toU4(),
         .pawn = @as(usize, @intCast(pos.pawn_hash & mask)),
+        .king_pawn = @as(usize, @intCast(king_pawn_corr_hash(pos) & mask)),
         .white_non_pawn = @as(usize, @intCast(pos.non_pawn_hash[0] & mask)),
         .black_non_pawn = @as(usize, @intCast(pos.non_pawn_hash[1] & mask)),
         .major = @as(usize, @intCast(pos.major_hash & mask)),
@@ -213,7 +235,7 @@ pub inline fn make_search_continuations(search: *Search) ContinuationSet {
 }
 
 pub inline fn quiet_order_score(search: *Search, opp_threats: u64, color: u4, continuations: ContinuationSet, piece: Piece, move: Move) i32 {
-    const piece_u4 = piece.toU4();
+    const piece_idx = piece.compact_idx();
     const threat_flags = move_threat_flags(opp_threats, move);
     const threat_tiebreak: i32 = if (threat_flags.threat_from == 1 and threat_flags.threat_to == 0)
         16
@@ -222,19 +244,49 @@ pub inline fn quiet_order_score(search: *Search, opp_threats: u64, color: u4, co
     else
         0;
     return search.get_sh(color, threat_flags.threat_from, threat_flags.threat_to, move.from, move.to) +
-        continuation_entry_score(continuations.cont1, piece_u4, move.to) +
-        continuation_entry_score(continuations.cont2, piece_u4, move.to) +
-        @divTrunc(continuation_entry_score(continuations.cont4, piece_u4, move.to), 2) +
+        continuation_entry_score(continuations.cont1, piece_idx, move.to) +
+        continuation_entry_score(continuations.cont2, piece_idx, move.to) +
+        @divTrunc(continuation_entry_score(continuations.cont4, piece_idx, move.to), 2) +
         threat_tiebreak;
 }
 
+pub inline fn quiet_order_score_with_hist(
+    search: *Search,
+    opp_threats: u64,
+    color: u4,
+    continuations: ContinuationSet,
+    piece: Piece,
+    move: Move,
+) struct { score: i32, sc_hist: i32, cm_hist: i32, full_hist: i32 } {
+    const piece_idx = piece.compact_idx();
+    const threat_flags = move_threat_flags(opp_threats, move);
+    const threat_tiebreak: i32 = if (threat_flags.threat_from == 1 and threat_flags.threat_to == 0)
+        16
+    else if (threat_flags.threat_from == 0 and threat_flags.threat_to == 1)
+        -16
+    else
+        0;
+    const sc_hist = search.get_sh(color, threat_flags.threat_from, threat_flags.threat_to, move.from, move.to);
+    const cont1 = continuation_entry_score(continuations.cont1, piece_idx, move.to);
+    const cont2 = continuation_entry_score(continuations.cont2, piece_idx, move.to);
+    const cont4 = continuation_entry_score(continuations.cont4, piece_idx, move.to);
+    const cm_hist = cont1 + cont2;
+    const full_hist = sc_hist + cm_hist + cont4;
+    return .{
+        .score = sc_hist + cm_hist + @divTrunc(cont4, 2) + threat_tiebreak,
+        .sc_hist = sc_hist,
+        .cm_hist = cm_hist,
+        .full_hist = full_hist,
+    };
+}
+
 pub inline fn quiet_search_scores(search: *Search, opp_threats: u64, color: u4, continuations: ContinuationSet, piece: Piece, move: Move) QuietHistoryScores {
-    const piece_u4 = piece.toU4();
+    const piece_idx = piece.compact_idx();
     const threat_flags = move_threat_flags(opp_threats, move);
     const sc_hist = search.get_sh(color, threat_flags.threat_from, threat_flags.threat_to, move.from, move.to);
-    const cont1 = continuation_entry_score(continuations.cont1, piece_u4, move.to);
-    const cont2 = continuation_entry_score(continuations.cont2, piece_u4, move.to);
-    const cont4 = continuation_entry_score(continuations.cont4, piece_u4, move.to);
+    const cont1 = continuation_entry_score(continuations.cont1, piece_idx, move.to);
+    const cont2 = continuation_entry_score(continuations.cont2, piece_idx, move.to);
+    const cont4 = continuation_entry_score(continuations.cont4, piece_idx, move.to);
     const cm_hist = cont1 + cont2;
     const lmr_hist = cm_hist + cont4;
     return .{
@@ -301,6 +353,7 @@ pub fn update_corr_history(search: *Search, pos: *Position, corr_eval: i32, scor
     const idx = get_corr_indexes(pos);
 
     corr_update(&search.pawn_corr[idx.pawn][idx.side], err, weight);
+    corr_update(&search.king_pawn_corr[idx.king_pawn][idx.side], err, weight);
     corr_update(&search.white_non_pawn_corr[idx.white_non_pawn][idx.side], err, weight);
     corr_update(&search.black_non_pawn_corr[idx.black_non_pawn][idx.side], err, weight);
     corr_update(&search.major_corr[idx.major][idx.side], err, weight);
@@ -317,6 +370,7 @@ pub fn update_multicut_corr(search: *Search, pos: *Position, bonus: i32) void {
     const idx = get_corr_indexes(pos);
 
     corr_bonus_update(&search.pawn_corr[idx.pawn][idx.side], bonus);
+    corr_bonus_update(&search.king_pawn_corr[idx.king_pawn][idx.side], bonus);
     corr_bonus_update(&search.white_non_pawn_corr[idx.white_non_pawn][idx.side], bonus);
     corr_bonus_update(&search.black_non_pawn_corr[idx.black_non_pawn][idx.side], bonus);
     corr_bonus_update(&search.major_corr[idx.major][idx.side], bonus);
@@ -329,23 +383,45 @@ pub fn update_multicut_corr(search: *Search, pos: *Position, bonus: i32) void {
     }
 }
 
+pub inline fn prefetch_corr_tables(search: *Search, pos: *Position) void {
+    const mask: u64 = CORRHIST_SIZE - 1;
+    @prefetch(&search.pawn_corr[pos.pawn_hash & mask], .{ .rw = .read, .locality = 1, .cache = .data });
+    @prefetch(&search.king_pawn_corr[king_pawn_corr_hash(pos) & mask], .{ .rw = .read, .locality = 1, .cache = .data });
+    @prefetch(&search.white_non_pawn_corr[pos.non_pawn_hash[0] & mask], .{ .rw = .read, .locality = 1, .cache = .data });
+    @prefetch(&search.black_non_pawn_corr[pos.non_pawn_hash[1] & mask], .{ .rw = .read, .locality = 1, .cache = .data });
+    @prefetch(&search.major_corr[pos.major_hash & mask], .{ .rw = .read, .locality = 1, .cache = .data });
+    @prefetch(&search.minor_corr[pos.minor_hash & mask], .{ .rw = .read, .locality = 1, .cache = .data });
+    // Prefetch opp_move_corr for the child: indexed by [child_side][parent_move.from][parent_move.to].
+    // Only called after pos.play() with a real move, so ply >= 1 and the move is always valid.
+    if (search.ply >= 1) {
+        const prev = search.ns_stack[search.ply - 1];
+        const side = pos.side_to_play.toU4();
+        @prefetch(&search.opp_move_corr[side][prev.move.from][prev.move.to], .{ .rw = .read, .locality = 1, .cache = .data });
+    }
+}
+
 pub fn get_correction(search: *Search, pos: *Position) i32 {
     var corr_eval: i32 = 0;
     const idx = get_corr_indexes(pos);
+    const tuned = search_params.params;
 
-    corr_eval += @as(i32, search.pawn_corr[idx.pawn][idx.side]) * PAWN_CORR_WEIGHT;
-    corr_eval += @as(i32, search.white_non_pawn_corr[idx.white_non_pawn][idx.side]) * NON_PAWN_CORR_WEIGHT;
-    corr_eval += @as(i32, search.black_non_pawn_corr[idx.black_non_pawn][idx.side]) * NON_PAWN_CORR_WEIGHT;
-    corr_eval += @as(i32, search.major_corr[idx.major][idx.side]) * MAJOR_CORR_WEIGHT;
-    corr_eval += @as(i32, search.minor_corr[idx.minor][idx.side]) * MINOR_CORR_WEIGHT;
+    corr_eval += @as(i32, search.pawn_corr[idx.pawn][idx.side]) * tuned.corr_weight_pawn;
+    corr_eval += @as(i32, search.king_pawn_corr[idx.king_pawn][idx.side]) * tuned.corr_weight_king_pawn;
+    corr_eval += @as(i32, search.white_non_pawn_corr[idx.white_non_pawn][idx.side]) * tuned.corr_weight_non_pawn;
+    corr_eval += @as(i32, search.black_non_pawn_corr[idx.black_non_pawn][idx.side]) * tuned.corr_weight_non_pawn;
+    corr_eval += @as(i32, search.major_corr[idx.major][idx.side]) * tuned.corr_weight_major;
+    corr_eval += @as(i32, search.minor_corr[idx.minor][idx.side]) * tuned.corr_weight_minor;
     if (continuation_corr_indexes(search)) |cont_idx| {
-        corr_eval += @as(i32, search.cont_corr[idx.side][cont_idx.prev1][cont_idx.prev2]) * CONT_CORR_WEIGHT;
+        corr_eval += @as(i32, search.cont_corr[idx.side][cont_idx.prev1][cont_idx.prev2]) * tuned.corr_weight_cont;
     }
     if (previous_move_corr_index(search)) |prev_idx| {
-        corr_eval += @as(i32, search.opp_move_corr[idx.side][prev_idx.from][prev_idx.to]) * OPP_MOVE_CORR_WEIGHT;
+        corr_eval += @as(i32, search.opp_move_corr[idx.side][prev_idx.from][prev_idx.to]) * tuned.corr_weight_opp_move;
     }
 
-    corr_eval = @divTrunc(corr_eval, 1024);
+    // CorrWeight* params are Ă—10 fixed-point (search_params.zig) -- the extra
+    // factor of 10 here recovers the original CORRHIST_WEIGHT_SCALE=1024 scale.
+    corr_eval = @divTrunc(corr_eval, 1024 * 10);
+    corr_eval = @divTrunc(corr_eval * tuned.corr_hist_global_scale, 1000);
     return corr_eval;
 }
 

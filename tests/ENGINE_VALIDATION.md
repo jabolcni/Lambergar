@@ -45,8 +45,8 @@ python tests/validate_engine.py --engine ./lamb.exe --suite all --output results
    - Catches edge cases
 
 3. **bench** - Performance benchmark
-   - NNUE: 6,314,915 nodes @ depth 12
-   - HCE: 7,703,679 nodes @ depth 12
+   - NNUE: 4,795,555 nodes @ depth 12
+   - HCE: 5,030,844 nodes @ depth 12
    - NPS measurement
    - Must match exactly for regression testing
 
@@ -79,8 +79,8 @@ python tests/validate_engine.py --engine ./lamb.exe --suite all --output results
 ✓ All perft tests passed
 
 [BENCH] Running benchmark...
-✓ NNUE: 6,314,915 nodes (expected: 6,314,915)
-✓ HCE: 7,703,679 nodes (expected: 7,703,679)
+✓ NNUE: 4,795,555 nodes (expected: 4,795,555)
+✓ HCE: 5,030,844 nodes (expected: 5,030,844)
 ✓ NPS: 1,850,000 (baseline: 1,800,000 ±2%)
 
 [EVAL] Testing evaluation consistency...
@@ -247,8 +247,8 @@ python tests/validate_pgn.py output_games.pgn
 | Test | Metric | Threshold |
 |------|--------|-----------|
 | Perft | Node count match | 100% |
-| Bench (NNUE) | Nodes | 6,314,915 (exact) |
-| Bench (HCE) | Nodes | 7,703,679 (exact) |
+| Bench (NNUE) | Nodes | 4,795,555 (exact) |
+| Bench (HCE) | Nodes | 5,030,844 (exact) |
 | Bench | NPS | ±2% of baseline |
 | Eval Symmetry | Violations | 0 |
 | Eval Bounds | Out-of-bounds | 0 |
@@ -330,7 +330,7 @@ python tests/validate_binhce_vs_engine.py --binhce new_test.binhce --engine ./la
 
 ## Dependencies
 
-- **Python 3.7+**
+- **Python 3.10+**
 - **python-chess**: For move validation and PGN parsing
   ```bash
   pip install chess

@@ -32,7 +32,7 @@ fn move16_to_uci(code: u16, pos: *Position, buf: *[5]u8) []const u8 {
     const promo: u16 = (code >> 12) & 0x3;
     const flags: u16 = (code >> 14) & 0x3;
 
-    buf.* = [_]u8{0} ** 5;
+    buf.* = @splat(0);
     @memcpy(buf[0..2], position.sq_to_coord[from_sq]);
     @memcpy(buf[2..4], position.sq_to_coord[to_sq]);
 
@@ -75,7 +75,7 @@ fn move16_to_uci(code: u16, pos: *Position, buf: *[5]u8) []const u8 {
 }
 
 fn move_to_csv_uci(mv: Move, pos: *Position, buf: *[5]u8) []const u8 {
-    buf.* = [_]u8{0} ** 5;
+    buf.* = @splat(0);
 
     // For Chess960, emit king-from -> rook-from for castling so downstream tools
     // can disambiguate (matches move16 encoding / UCI-960 convention).

@@ -179,8 +179,7 @@ pub fn get_rook_attacks(square: u6, occ: u64) u64 {
     return ROOK_ATTACKS[square][((occ & ROOK_ATTACK_MASKS[square]) *% ROOK_MAGICS[square]) >> @as(u6, @intCast(ROOK_ATTACK_SHIFTS[square]))];
 }
 
-//Returns the 'x-ray attacks' for a rook at a given square. X-ray attacks cover squares that are not immediately
-//accessible by the rook, but become available when the immediate blockers are removed from the board
+//Returns the 'x-ray attacks' for a rook at a given square.
 pub fn get_xray_rook_attacks(square: Square, occ: u64, _blockers: u64) u64 {
     var blockers = _blockers;
     const sq_idx = square.toU6();
@@ -258,8 +257,7 @@ pub fn get_bishop_attacks(square: u6, occ: u64) u64 {
     ];
 }
 
-//Returns the 'x-ray attacks' for a bishop at a given square. X-ray attacks cover squares that are not immediately
-//accessible by the rook, but become available when the immediate blockers are removed from the board
+//Returns the 'x-ray attacks' for a bishop at a given square.
 pub fn get_xray_bishop_attacks(square: Square, occ: u64, _blockers: u64) u64 {
     var blockers = _blockers;
     const sq_idx = square.toU6();

@@ -45,20 +45,6 @@ fn compute_dm_from_score(sc: i32) i32 {
     return if (search._is_mate_score(sc)) search._mate_in(sc) else 0;
 }
 
-fn seed_root_eval(pos: *Position) void {
-    if (nnue.engine_using_nnue) {
-        pos.history[pos.game_ply].accumulator = nnue.refresh_accumulator(pos);
-        if (pos.side_to_play == Color.White) {
-            pos.history[pos.game_ply].accumulator.eval = nnue.evaluate(pos.history[pos.game_ply].accumulator, Color.White);
-        } else {
-            pos.history[pos.game_ply].accumulator.eval = nnue.evaluate(pos.history[pos.game_ply].accumulator, Color.Black);
-        }
-        pos.history[pos.game_ply].accumulator.computed_score = true;
-    } else {
-        pos.history[pos.game_ply].accumulator.computed_score = false;
-    }
-}
-
 fn pick_best_move(pos: *Position, depth: u32, debug: bool) BestInfo {
     var s = search.Search.new();
     // Initialize for a fresh search
@@ -76,9 +62,7 @@ fn pick_best_move(pos: *Position, depth: u32, debug: bool) BestInfo {
     tt.TT.clear();
     s.manager.configure(pos);
     tt.TT.increase_age();
-    seed_root_eval(pos);
-
-    s.nodes = 0;
+    s.coord.nodes = 0;
     s.ply = 0;
     s.seldepth = 0;
 
@@ -88,21 +72,21 @@ fn pick_best_move(pos: *Position, depth: u32, debug: bool) BestInfo {
         s.iterative_deepening(pos, Color.Black);
     }
 
-    var mv = if (!s.best_move.is_empty()) s.best_move else s.pv_table[0][0];
+    var mv = if (!s.coord.best_move.is_empty()) s.coord.best_move else s.pv_table[0][0];
     if (mv.is_empty()) {
         // Fallback to first legal
         var list: MoveList = .{};
         if (pos.side_to_play == Color.White) pos.generate_legals(Color.White, &list) else pos.generate_legals(Color.Black, &list);
         if (list.count > 0) mv = list.moves[0] else mv = Move.empty();
     }
-    const sc = s.root_score;
+    const sc = s.coord.root_score;
     const dm = compute_dm_from_score(sc);
     if (debug) {
         var mbuf: [5]u8 = undefined;
         const bm_str = to_uci_str(mv, &mbuf);
-        uci.printout(uci.stdout, "info string datagen bm {s} nodes {} score {}\n", .{ bm_str, s.nodes, sc });
+        uci.printout(uci.stdout, "info string datagen bm {s} nodes {} score {}\n", .{ bm_str, s.coord.nodes, sc });
     }
-    return .{ .mv = mv, .nodes = s.nodes, .score = sc, .dm = dm };
+    return .{ .mv = mv, .nodes = s.coord.nodes, .score = sc, .dm = dm };
 }
 
 fn pick_best_move_strict(pos: *Position, depth: u32, debug: bool) BestInfo {
@@ -123,9 +107,7 @@ fn pick_best_move_strict(pos: *Position, depth: u32, debug: bool) BestInfo {
     s.manager.configure(pos);
     tt.TT.increase_age();
 
-    seed_root_eval(pos);
-
-    s.nodes = 0;
+    s.coord.nodes = 0;
     s.ply = 0;
     s.seldepth = 0;
 
@@ -135,27 +117,15 @@ fn pick_best_move_strict(pos: *Position, depth: u32, debug: bool) BestInfo {
         s.iterative_deepening(pos, Color.Black);
     }
 
-    var mv = if (!s.best_move.is_empty()) s.best_move else s.pv_table[0][0];
+    var mv = if (!s.coord.best_move.is_empty()) s.coord.best_move else s.pv_table[0][0];
     if (mv.is_empty()) {
         var list: MoveList = .{};
         if (pos.side_to_play == Color.White) pos.generate_legals(Color.White, &list) else pos.generate_legals(Color.Black, &list);
         if (list.count > 0) mv = list.moves[0] else mv = Move.empty();
     }
-    const sc = s.root_score;
+    const sc = s.coord.root_score;
     const dm = compute_dm_from_score(sc);
-    return .{ .mv = mv, .nodes = s.nodes, .score = sc, .dm = dm };
-}
-
-fn repetition_count(pos: *Position) u16 {
-    const fifty = pos.history[pos.game_ply].fifty;
-    const min_index: isize = @as(isize, pos.game_ply) - @as(isize, fifty);
-    var count: u16 = 0;
-    var i: isize = @max(0, min_index);
-    while (i <= @as(isize, pos.game_ply)) : (i += 2) {
-        const idx: usize = @intCast(i);
-        if (pos.hash == pos.history[idx].hash_key) count +%= 1;
-    }
-    return if (count == 0) 0 else count - 1;
+    return .{ .mv = mv, .nodes = s.coord.nodes, .score = sc, .dm = dm };
 }
 
 // move16 encoding centralized in datagen_writer.encode_move16
@@ -189,8 +159,9 @@ fn get_phase_probability(phase: GamePhase, cfg: *const GenConfig) f32 {
 pub fn generate_binary(allocator: std.mem.Allocator, bin_path: []const u8, cfg: GenConfig) !void {
     // Mirror the UCI option UseNNUE: set global flag based on requested eval mode.
     nnue.engine_using_nnue = (cfg.eval_mode == .NNUE);
-    if (nnue.engine_using_nnue) {
-        // Always (re)load embedded NNUE for datagen to avoid stale/zeroed nets.
+    if (nnue.engine_using_nnue and !nnue.engine_loaded_net) {
+        // Use the active EvalFile network when one is loaded; otherwise load
+        // the embedded network before the first NNUE search.
         try nnue.embed_and_init();
         nnue.engine_loaded_net = true;
     }
@@ -213,6 +184,8 @@ pub fn generate_binary(allocator: std.mem.Allocator, bin_path: []const u8, cfg: 
     }
 
     var hce_features: tuner.Tuner = undefined;
+    const decoded_pos: ?*Position = if (cfg.format == .binhce) try allocator.create(Position) else null;
+    defer if (decoded_pos) |p| allocator.destroy(p);
     if (cfg.format == .binhce) {
         hce_features.init();
     }
@@ -222,10 +195,11 @@ pub fn generate_binary(allocator: std.mem.Allocator, bin_path: []const u8, cfg: 
     var save_ns: i128 = 0;
     var play_ns: i128 = 0;
 
+    const pos = try allocator.create(Position);
+    defer allocator.destroy(pos);
     for (0..cfg.games) |_| {
-        var pos = Position.new();
         const variant: StartVariant = sample_variant(rng, cfg.dist); //.Standard; //
-        set_start_position(rng, &pos, variant);
+        try set_start_position(rng, pos, variant);
 
         // Preallocate a larger buffer to reduce reallocations when saving positions.
         var entries = try std.ArrayList(BinEntry).initCapacity(allocator, 512);
@@ -234,8 +208,18 @@ pub fn generate_binary(allocator: std.mem.Allocator, bin_path: []const u8, cfg: 
         var ply: usize = 0;
         var random_used: usize = 0;
         var low_score_streak: usize = 0;
+        var resign_streak_w: u32 = 0;
+        var resign_streak_b: u32 = 0;
+        var resign_white_wins: ?bool = null;
         var force_draw: bool = false;
-        while (ply < cfg.max_plies and !is_terminal(&pos)) : (ply += 1) {
+        var game_over_no_moves: bool = false;
+        while (ply < cfg.max_plies) : (ply += 1) {
+            // Cheap terminal checks — no move generation needed
+            if (pos.is_fifty() or pos.upcoming_repetition()) {
+                force_draw = true;
+                break;
+            }
+
             const ply_start = compat_timer.nanoTimestamp();
             var this_save_ns: i128 = 0;
 
@@ -246,15 +230,21 @@ pub fn generate_binary(allocator: std.mem.Allocator, bin_path: []const u8, cfg: 
             }
 
             const best = if (cfg.strict)
-                pick_best_move_strict(&pos, search_depth, cfg.debug)
+                pick_best_move_strict(pos, search_depth, cfg.debug)
             else
-                pick_best_move(&pos, search_depth, cfg.debug);
+                pick_best_move(pos, search_depth, cfg.debug);
             const bm = best.mv;
 
+            // No legal moves: checkmate or stalemate
+            if (bm.is_empty()) {
+                game_over_no_moves = true;
+                break;
+            }
+
             // Adjudications
-            if (cfg.adjudicate_draws_by_score and pos.game_ply >= 80) {
-                if (@abs(best.score) < 50) low_score_streak += 1 else low_score_streak = 0;
-                if (low_score_streak >= 8) {
+            if (cfg.draw_movecount > 0 and @as(u32, pos.game_ply) >= cfg.draw_movenumber * 2) {
+                if (@abs(best.score) < cfg.draw_score) low_score_streak += 1 else low_score_streak = 0;
+                if (low_score_streak >= @as(usize, cfg.draw_movecount)) {
                     force_draw = true;
                     break;
                 }
@@ -263,7 +253,34 @@ pub fn generate_binary(allocator: std.mem.Allocator, bin_path: []const u8, cfg: 
                 force_draw = true;
                 break;
             }
-            if (pos.game_ply > cfg.save_max_ply) {
+            if (cfg.resign_movecount > 0) {
+                const white_score: i32 = if (pos.side_to_play == Color.White) best.score else -best.score;
+                const rs: i32 = @intCast(cfg.resign_score);
+                if (white_score >= rs) {
+                    resign_streak_w += 1;
+                    resign_streak_b = 0;
+                } else if (white_score <= -rs) {
+                    resign_streak_b += 1;
+                    resign_streak_w = 0;
+                } else {
+                    resign_streak_w = 0;
+                    resign_streak_b = 0;
+                }
+                if (resign_streak_w >= cfg.resign_movecount) {
+                    resign_white_wins = true;
+                    break;
+                }
+                if (resign_streak_b >= cfg.resign_movecount) {
+                    resign_white_wins = false;
+                    break;
+                }
+            }
+            if (cfg.max_moves > 0) {
+                if (@as(u32, pos.game_ply) >= cfg.max_moves * 2) {
+                    force_draw = true;
+                    break;
+                }
+            } else if (pos.game_ply > cfg.save_max_ply) {
                 force_draw = true;
                 break;
             }
@@ -276,7 +293,7 @@ pub fn generate_binary(allocator: std.mem.Allocator, bin_path: []const u8, cfg: 
                 if (curr_ply < cfg.random_50_ply) rand_prob = 100 else if (curr_ply < cfg.random_10_ply) rand_prob = 50 else rand_prob = 10;
             }
             if (rand_prob > 0 and rng.intRangeAtMost(u8, 0, 99) < rand_prob) {
-                const rnd = pick_random_legal(rng, &pos);
+                const rnd = pick_random_legal(rng, pos);
                 if (rnd) |rv| {
                     chosen = rv;
                     random_used += 1;
@@ -291,21 +308,21 @@ pub fn generate_binary(allocator: std.mem.Allocator, bin_path: []const u8, cfg: 
             // Save only within window; skip noisy, in-check, mate-in-N positions, or outlier scores
             // (unless full_game is set, which records every ply for validation).
             // Added: min_nodes check
-            if (cfg.full_game or (pos.game_ply >= cfg.save_min_ply and pos.game_ply <= cfg.save_max_ply and !(cfg.skip_noisy and bm.is_noisy()) and !is_any_check(&pos) and best.dm == 0 and @abs(best.score) <= 750 and best.nodes >= cfg.min_nodes)) {
+            if (cfg.full_game or (pos.game_ply >= cfg.save_min_ply and pos.game_ply <= cfg.save_max_ply and !(cfg.skip_noisy and bm.is_noisy()) and !is_any_check(pos) and best.dm == 0 and @abs(best.score) <= 1000 and best.nodes >= cfg.min_nodes)) {
                 // Phase-based probabilistic sampling
-                const phase = classify_phase(&pos);
+                const phase = classify_phase(pos);
                 const phase_prob = get_phase_probability(phase, &cfg);
                 const save_this_position = phase_prob >= 1.0 or rng.float(f32) < phase_prob;
 
                 if (save_this_position) {
                     const ts0 = compat_timer.nanoTimestamp();
                     var s32: [32]u8 = undefined;
-                    binw.pack_sfen32(&pos, &s32);
+                    binw.pack_sfen32(pos, &s32);
                     // In full_game mode store the actually played move; otherwise keep best move for training.
                     const stored_move = if (cfg.full_game) mv else bm;
                     const be = BinEntry{
                         .sfen32 = s32,
-                        .move16 = binw.Bin40Writer.encode_move16(&pos, stored_move),
+                        .move16 = binw.Bin40Writer.encode_move16(pos, stored_move),
                         .score_cp = best.score,
                         .ply = @intCast(pos.game_ply),
                         .stm_white = (pos.side_to_play == Color.White),
@@ -322,20 +339,18 @@ pub fn generate_binary(allocator: std.mem.Allocator, bin_path: []const u8, cfg: 
             play_ns += (ply_end - ply_start) - this_save_ns;
         }
 
-        var list_end: MoveList = .{};
-        if (pos.side_to_play == Color.White) pos.generate_legals(Color.White, &list_end) else pos.generate_legals(Color.Black, &list_end);
         var result_white: f32 = 0.5;
-        if (list_end.count == 0) {
-            const stm = pos.side_to_play;
-            const in_chk = if (stm == Color.White) pos.in_check(Color.White) else pos.in_check(Color.Black);
-            if (in_chk) {
-                result_white = if (stm == Color.White) 0.0 else 1.0;
-            } else result_white = 0.5;
+        if (resign_white_wins) |rw| {
+            result_white = if (rw) 1.0 else 0.0;
+        } else if (game_over_no_moves) {
+            // is_any_check uses attack lookup — no move generation
+            if (is_any_check(pos))
+                result_white = if (pos.side_to_play == Color.White) 0.0 else 1.0;
+            // else stalemate: stays 0.5
         } else if (pos.is_draw() or force_draw) {
             result_white = 0.5;
-        } else {
-            result_white = 0.5;
         }
+        // else max_plies / max_moves truncation: stays 0.5
 
         var i: usize = 0;
         const ws0 = compat_timer.nanoTimestamp();
@@ -346,11 +361,11 @@ pub fn generate_binary(allocator: std.mem.Allocator, bin_path: []const u8, cfg: 
             if (cfg.format == .bin40) {
                 if (bw40) |*w| try w.write_packed(&e.sfen32, e.score_cp, e.move16, e.ply, gr);
             } else {
-                var pos_from_sfen = Position.new();
-                binw.unpack_sfen32(&e.sfen32, &pos_from_sfen);
+                const pos_from_sfen = decoded_pos.?;
+                binw.unpack_sfen32(&e.sfen32, pos_from_sfen);
                 hce_features.clear_probe_arrays();
                 hce_features.pos_count = 0;
-                _ = pos_from_sfen.eval.clean_eval(&pos_from_sfen, &hce_features);
+                _ = pos_from_sfen.eval.clean_eval(pos_from_sfen, &hce_features);
                 if (bw_hce) |*w| try w.write_packed(&e.sfen32, e.score_cp, e.move16, e.ply, gr, &hce_features);
             }
             total_positions += 1;
@@ -399,23 +414,14 @@ pub fn generate_binary(allocator: std.mem.Allocator, bin_path: []const u8, cfg: 
 
 // SFEN recording removed for performance; we only pack directly to BIN now.
 
-fn is_terminal(pos: *Position) bool {
-    var list: MoveList = .{};
-    if (pos.side_to_play == Color.White) pos.generate_legals(Color.White, &list) else pos.generate_legals(Color.Black, &list);
-    if (list.count == 0) return true; // checkmate/stalemate
-    if (pos.is_draw()) return true; // repetition/50-move
-    return false;
-}
-
 fn is_any_check(pos: *Position) bool {
-    // Skip saving positions when any king is currently in check
-    return pos.in_check(Color.White) or pos.in_check(Color.Black);
+    return if (pos.side_to_play == Color.White) pos.in_check(Color.White) else pos.in_check(Color.Black);
 }
 
-fn set_start_position(rng: anytype, pos: *Position, variant: StartVariant) void {
+fn set_start_position(rng: anytype, pos: *Position, variant: StartVariant) !void {
     switch (variant) {
         .Standard => {
-            pos.set(uci.start_position) catch {};
+            try pos.set(uci.start_position);
             // is_chess960 flag remains false on classic start
             // Ensure UCI formatting stays classic
             uci.set_chess960_enabled(false);
@@ -423,14 +429,14 @@ fn set_start_position(rng: anytype, pos: *Position, variant: StartVariant) void 
         .Chess960 => {
             // Random index 0..959
             const idx = rng.intRangeAtMost(u16, 0, 959);
-            pos.set_chess960_start(idx) catch {};
+            try pos.set_chess960_start(idx);
             // Enable UCI Chess960 formatting for castling
             uci.set_chess960_enabled(true);
         },
         .DFRC => {
             const w = rng.intRangeAtMost(u16, 0, 959);
             const b = rng.intRangeAtMost(u16, 0, 959);
-            pos.set_dfrc_start(w, b) catch {};
+            try pos.set_dfrc_start(w, b);
             // Enable UCI Chess960 formatting for castling
             uci.set_chess960_enabled(true);
         },
@@ -456,7 +462,7 @@ pub const GenConfig = struct {
     dist: Dist = .{},
     debug: bool = false,
     strict: bool = false,
-    skip_noisy: bool = false, // skip saving positions where best move is capture or promotion
+    skip_noisy: bool = true, // skip saving positions where best move is capture or promotion
     // Output filename (BIN). If no extension, .bin is appended.
     filename: []const u8 = "dataset.bin",
     random_min_ply: usize = 2,
@@ -465,7 +471,19 @@ pub const GenConfig = struct {
     random_move_count: usize = 5,
     save_min_ply: usize = 5,
     save_max_ply: usize = 400,
-    adjudicate_draws_by_score: bool = true,
+    // Draw adjudication: after draw_movenumber full moves, if |score| < draw_score for
+    // draw_movecount consecutive half-moves, the game is adjudicated as a draw.
+    // Set draw_movecount = 0 to disable.
+    draw_movenumber: u32 = 40,
+    draw_movecount: u32 = 8,
+    draw_score: u32 = 50,
+    // Resign adjudication: if one side's score (from White's perspective) exceeds resign_score
+    // for resign_movecount consecutive half-moves, that side wins.
+    // Set resign_movecount = 0 to disable.
+    resign_movecount: u32 = 0,
+    resign_score: u32 = 600,
+    // Max moves: game adjudicated as draw after this many full moves (0 = use save_max_ply as limit).
+    max_moves: u32 = 0,
     adjudicate_draws_by_insufficient_mating_material: bool = true,
     eval_mode: EvalMode = .NNUE,
     format: BinFormat = .bin40,

@@ -70,7 +70,7 @@ def generate_more_positions(num_additional, output_file, syzygy_path, max_pieces
 
 # Example usage:
 if __name__ == "__main__":
-    SYZYGY_PATH = r"C:/Users/janezp/Downloads/syzygy"
+    SYZYGY_PATH = os.environ.get("SYZYGY_PATH", "syzygy")
     EPD_FILE = "endgame_positions.epd"
     
     # Analyze existing positions

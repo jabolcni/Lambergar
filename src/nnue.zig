@@ -15,16 +15,16 @@ const PieceType = position.PieceType;
 const Square = position.Square;
 
 const L1 = 128;
-const L2 = 16;
-const L3 = 16;
+const L2 = 32;
+const L3 = 32;
 
-const NNUE_FILE = "cop.nnue";
+const NNUE_FILE = "savsek.nnue";
 
 const fileNNUE = @embedFile(NNUE_FILE);
 
 pub var engine_loaded_net: bool = true;
 pub var engine_using_nnue: bool = true;
-const enable_debug_stats = builtin.mode == .Debug;
+const enable_debug_stats = builtin.mode == std.builtin.OptimizeMode.Debug;
 
 pub const DebugStats = struct {
     incremental_calls: u64 = 0,
@@ -236,62 +236,59 @@ pub const DeltaPieces = struct {
     }
 };
 
-const PS = enum(u10) {
-    W_PAWN = 1, // 0 * 64 + 1
-    B_PAWN = 1 * 64 + 1,
-    W_KNIGHT = 2 * 64 + 1,
-    B_KNIGHT = 3 * 64 + 1,
-    W_BISHOP = 4 * 64 + 1,
-    B_BISHOP = 5 * 64 + 1,
-    W_ROOK = 6 * 64 + 1,
-    B_ROOK = 7 * 64 + 1,
-    W_QUEEN = 8 * 64 + 1,
-    B_QUEEN = 9 * 64 + 1,
-    END = 10 * 64 + 1,
-};
+// HalfKAv2: 11 piece types (own/enemy for each + king merged into type 10)
+// p_idx: 0=own pawn, 1=enemy pawn, 2=own knight, ..., 10=any king
+// NUM_PLANES_REAL = 11 * 64 = 704; NUM_INPUTS = 704 * 64 = 45056
+const NUM_PLANES_REAL: usize = 11 * 64;
 
+// PieceToIndex maps (color_pov, piece_code) → base offset within a king bucket
+// piece_code layout: 0=W_PAWN..4=W_QUEEN, 5=W_KING, 6-7=unused, 8=B_PAWN..12=B_QUEEN, 13=B_KING, 14=unused
+// From White's POV: own pieces get even p_idx (0,2,4,6,8,10), enemy get odd (1,3,5,7,9,10)
 const PieceToIndex: [2][15]usize = .{
+    // White's POV: W_xx = own, B_xx = enemy
     .{
-        @intFromEnum(PS.W_PAWN),
-        @intFromEnum(PS.W_KNIGHT),
-        @intFromEnum(PS.W_BISHOP),
-        @intFromEnum(PS.W_ROOK),
-        @intFromEnum(PS.W_QUEEN),
-        0,
-        0,
-        0,
-        @intFromEnum(PS.B_PAWN),
-        @intFromEnum(PS.B_KNIGHT),
-        @intFromEnum(PS.B_BISHOP),
-        @intFromEnum(PS.B_ROOK),
-        @intFromEnum(PS.B_QUEEN),
-        0,
-        0,
+        0 * 64, // W_PAWN  → p_idx 0
+        2 * 64, // W_KNIGHT→ p_idx 2
+        4 * 64, // W_BISHOP→ p_idx 4
+        6 * 64, // W_ROOK  → p_idx 6
+        8 * 64, // W_QUEEN → p_idx 8
+        10 * 64, // W_KING  → p_idx 10
+        0, // unused
+        0, // unused
+        1 * 64, // B_PAWN  → p_idx 1
+        3 * 64, // B_KNIGHT→ p_idx 3
+        5 * 64, // B_BISHOP→ p_idx 5
+        7 * 64, // B_ROOK  → p_idx 7
+        9 * 64, // B_QUEEN → p_idx 9
+        10 * 64, // B_KING  → p_idx 10
+        0, // unused
     },
+    // Black's POV: B_xx = own, W_xx = enemy
     .{
-        @intFromEnum(PS.B_PAWN),
-        @intFromEnum(PS.B_KNIGHT),
-        @intFromEnum(PS.B_BISHOP),
-        @intFromEnum(PS.B_ROOK),
-        @intFromEnum(PS.B_QUEEN),
-        0,
-        0,
-        0,
-        @intFromEnum(PS.W_PAWN),
-        @intFromEnum(PS.W_KNIGHT),
-        @intFromEnum(PS.W_BISHOP),
-        @intFromEnum(PS.W_ROOK),
-        @intFromEnum(PS.W_QUEEN),
-        0,
-        0,
+        1 * 64, // W_PAWN  → p_idx 1
+        3 * 64, // W_KNIGHT→ p_idx 3
+        5 * 64, // W_BISHOP→ p_idx 5
+        7 * 64, // W_ROOK  → p_idx 7
+        9 * 64, // W_QUEEN → p_idx 9
+        10 * 64, // W_KING  → p_idx 10
+        0, // unused
+        0, // unused
+        0 * 64, // B_PAWN  → p_idx 0
+        2 * 64, // B_KNIGHT→ p_idx 2
+        4 * 64, // B_BISHOP→ p_idx 4
+        6 * 64, // B_ROOK  → p_idx 6
+        8 * 64, // B_QUEEN → p_idx 8
+        10 * 64, // B_KING  → p_idx 10
+        0, // unused
     },
 };
 
+// HalfKAv2 uses rank-flip for black (XOR 0x38 = 56), not full-flip (XOR 0x3F = 63)
 const OrientedSquare: [2][64]u6 = blk: {
     var table: [2][64]u6 = undefined;
     for (0..64) |sq| {
         table[Color.White.toU4()][sq] = @as(u6, @intCast(sq));
-        table[Color.Black.toU4()][sq] = @as(u6, @intCast(sq ^ 0x3F));
+        table[Color.Black.toU4()][sq] = @as(u6, @intCast(sq ^ 0x38));
     }
     break :blk table;
 };
@@ -299,16 +296,21 @@ const OrientedSquare: [2][64]u6 = blk: {
 const KingBucketBase: [64]usize = blk: {
     var table: [64]usize = undefined;
     for (0..64) |sq| {
-        table[sq] = @intFromEnum(PS.END) * sq;
+        table[sq] = NUM_PLANES_REAL * sq;
     }
     break :blk table;
 };
 
 const FT_HALF_DIM = L1;
-const FT_IN_DIM = @as(u32, 64) * @intFromEnum(PS.END);
-const FT_OUT_DIM = FT_HALF_DIM * 2; // two sides
-const TR_START = 3 * @sizeOf(u32) + 177;
+const FT_IN_DIM = 64 * NUM_PLANES_REAL; // 64 * 704 = 45056
+const FT_OUT_DIM = FT_HALF_DIM * 2; // byte count for FT_HALF_DIM i16 values
+const TR_START = 3 * @sizeOf(u32) + 179; // description length = 179 bytes
 const NN_START = TR_START + 4 + FT_OUT_DIM + FT_OUT_DIM * FT_IN_DIM;
+
+// Number of output (layer-stack) buckets. Bucket selected at eval time based on
+// total feature count (= 2 × piece_count for HalfKAv2^, which generates one real
+// + one A-virtual feature per piece): bucket = min((feature_count - 1) / 4, N_LS_BUCKETS - 1).
+const N_LS_BUCKETS: usize = 8;
 
 comptime {
     std.debug.assert(FT_HALF_DIM % L1 == 0);
@@ -320,18 +322,21 @@ var ft_ws: [FT_HALF_DIM * FT_IN_DIM]i16 = undefined;
 
 const L1_DIM = L2;
 const L1_SIZE = L1 * 2;
-var l1_biases: [L1_DIM]i32 = undefined;
-var l1_weights: [L1_DIM * L1_SIZE]i8 align(32) = undefined;
+var l1_biases: [N_LS_BUCKETS][L1_DIM]i32 = undefined;
+var l1_weights: [N_LS_BUCKETS][L1_DIM * L1_SIZE]i8 align(32) = undefined;
 
-const L2_DIM = L2;
+const L2_DIM = L3;
 const L2_SIZE = L2;
-var l2_biases: [L2_DIM]i32 = undefined;
-var l2_weights: [L2_DIM * L2_SIZE]i8 align(32) = undefined;
+var l2_biases: [N_LS_BUCKETS][L2_DIM]i32 = undefined;
+var l2_weights: [N_LS_BUCKETS][L2_DIM * L2_SIZE]i8 align(32) = undefined;
 
 const OUT_DIM = 1;
 const OUT_SIZE = L3;
-var out_biases: [OUT_DIM]i32 = undefined;
-var out_weights: [OUT_DIM * OUT_SIZE]i8 = undefined;
+var out_biases: [N_LS_BUCKETS][OUT_DIM]i32 = undefined;
+var out_weights: [N_LS_BUCKETS][OUT_DIM * OUT_SIZE]i8 align(32) = undefined;
+
+var psqt_biases: [N_LS_BUCKETS]i32 = undefined;
+var psqt_weights: [N_LS_BUCKETS][FT_OUT_DIM]i8 align(32) = undefined;
 
 comptime {
     std.debug.assert(FT_HALF_DIM % L1 == 0);
@@ -357,10 +362,10 @@ fn read_weight(data: []const u8, offset: usize) i8 {
 pub fn verify_integrity(nnue_data: []u8) !void {
     // verify NNUE_FILE integrity
     const NNUE_VERSION: u32 = 0x7AF32F16;
-    const HASH: u32 = 0x3e5aa6ee;
-    const DESCRIPTION_LENGTH: u32 = 177;
-    const TRANSFORMER_HASH: u32 = 0x5d69d7b8;
-    const NETWORK_HASH: u32 = 0x63337156;
+    const HASH: u32 = 0x2041e838; // FC_HASH(8-bucket) ^ HalfKAv2 hash
+    const DESCRIPTION_LENGTH: u32 = 179;
+    const TRANSFORMER_HASH: u32 = 0x5f234cb8; // HalfKAv2 hash
+    const NETWORK_HASH: u32 = 0x7f62a480; // FC_HASH (8-bucket)
 
     const version = std.mem.readInt(u32, nnue_data[0..4], .little);
     try std.testing.expectEqual(NNUE_VERSION, version);
@@ -388,44 +393,20 @@ pub fn load_feature_layer(nnue_data: []u8) !void {
     }
 }
 
-pub fn load_output_layer(nnue_data: []u8) !void {
-    const OUTPUT_START = NN_START + 4 +
-        L1_DIM * @sizeOf(i32) +
-        L1_DIM * L1_SIZE * @sizeOf(i8) +
-        L2_DIM * @sizeOf(i32) +
-        L2_DIM * L2_SIZE * @sizeOf(i8);
-    var offset: usize = OUTPUT_START;
-    for (0..OUT_DIM) |i| {
-        out_biases[i] = read_bias(nnue_data, offset);
-        offset += @sizeOf(i32);
-    }
-
-    for (0..OUT_DIM) |d| {
-        for (0..OUT_SIZE) |s| {
-            out_weights[s * OUT_DIM + d] = read_weight(nnue_data, offset);
-            offset += @sizeOf(i8);
-        }
-    }
-}
-
 pub fn init_specific_net(allocator: std.mem.Allocator, nnue_file_name: []const u8) !void {
     const file = try compat.cwdOpenReadonlyFile(nnue_file_name);
     defer compat.closeFile(file);
 
-    std.debug.print("NNUE file loaded: {s}\n", .{nnue_file_name});
-
-    const NNUE_FILESIZE: usize = 10_507_097;
+    const NNUE_FILESIZE: usize = 11_612_935;
+    if (try compat.fileStatSize(file) != NNUE_FILESIZE) return error.InvalidNNUEFileSize;
     const nnue_data = try allocator.alloc(u8, NNUE_FILESIZE);
     defer allocator.free(nnue_data);
-    _ = try compat.fileReadAll(file, nnue_data);
-
-    try std.testing.expectEqual(NNUE_FILESIZE, nnue_data.len);
+    if (try compat.fileReadAll(file, nnue_data) != NNUE_FILESIZE) return error.InvalidNNUEFileSize;
 
     try verify_integrity(nnue_data);
     try load_feature_layer(nnue_data);
-    try load_layer1(nnue_data);
-    try load_layer2(nnue_data);
-    try load_output_layer(nnue_data);
+    try load_all_fc_layers(nnue_data);
+    std.debug.print("NNUE file loaded: {s}\n", .{nnue_file_name});
 }
 
 pub fn embed_and_init() !void {
@@ -433,32 +414,27 @@ pub fn embed_and_init() !void {
 
     try verify_integrity(nnue_data);
     try load_feature_layer(nnue_data);
-    try load_layer1(nnue_data);
-    try load_layer2(nnue_data);
-    try load_output_layer(nnue_data);
+    try load_all_fc_layers(nnue_data);
 }
 
 pub fn init(allocator: std.mem.Allocator) !void {
     const file = try compat.cwdOpenReadonlyFile(NNUE_FILE);
     defer compat.closeFile(file);
 
-    std.debug.print("NNUE file loaded: {s}\n", .{NNUE_FILE});
-    const NNUE_FILESIZE: usize = 10_507_097; //10_507_097; //21_024_768;
+    const NNUE_FILESIZE: usize = 11_612_935;
+    if (try compat.fileStatSize(file) != NNUE_FILESIZE) return error.InvalidNNUEFileSize;
     const nnue_data = try allocator.alloc(u8, NNUE_FILESIZE);
     defer allocator.free(nnue_data);
-    _ = try compat.fileReadAll(file, nnue_data);
-
-    try std.testing.expectEqual(NNUE_FILESIZE, nnue_data.len);
+    if (try compat.fileReadAll(file, nnue_data) != NNUE_FILESIZE) return error.InvalidNNUEFileSize;
 
     try verify_integrity(nnue_data);
     try load_feature_layer(nnue_data);
-    try load_layer1(nnue_data);
-    try load_layer2(nnue_data);
-    try load_output_layer(nnue_data);
+    try load_all_fc_layers(nnue_data);
+    std.debug.print("NNUE file loaded: {s}\n", .{NNUE_FILE});
 }
 
 fn orient(sq: u6, c: Color) u6 {
-    return if (c == Color.White) sq else sq ^ 0x3F;
+    return if (c == Color.White) sq else sq ^ 0x38;
 }
 
 inline fn make_index_from_bases(oriented_sq: u6, piece_base: usize, king_base: usize) usize {
@@ -466,10 +442,9 @@ inline fn make_index_from_bases(oriented_sq: u6, piece_base: usize, king_base: u
 }
 
 fn make_index(sq: u6, pc: u4, ksq: u6, color: Color) usize {
-    const ret = orient(sq, color) +
+    return @as(usize, orient(sq, color)) +
         PieceToIndex[color.toU4()][@as(usize, @intCast(pc))] +
-        @intFromEnum(PS.END) * @as(usize, @intCast(ksq));
-    return @as(usize, @intCast(ret));
+        NUM_PLANES_REAL * @as(usize, @intCast(ksq));
 }
 
 // pub fn refresh_accumulator_side(pos: Position, accumulator: *Accumulator, comptime c: Color) void {
@@ -524,10 +499,8 @@ pub fn refresh_accumulator_side(pos: *const Position, accumulator: *Accumulator,
         accumulator.accumulation[c_index][i..][0..16].* = bias_vec;
     }
 
-    // Process pieces in batches where possible
-    for (Piece.WHITE_PAWN.toU4()..Piece.BLACK_KING.toU4()) |pc| {
-        if (pc == Piece.WHITE_KING.toU4()) continue;
-
+    // HalfKAv2: all pieces including kings; empty bitboards (pc=6,7) skip naturally
+    for (Piece.WHITE_PAWN.toU4()..Piece.BLACK_KING.toU4() + 1) |pc| {
         bitboard = pos.piece_bb[pc];
         const piece_base = PieceToIndex[c_index][pc];
 
@@ -569,7 +542,6 @@ inline fn apply_feature_delta(
     comptime c_index: usize,
 ) void {
     const Vec16I16 = @Vector(16, i16);
-    if (piece_base == 0) return;
 
     if (from) |sq| {
         const index = make_index_from_bases(OrientedSquare[c_index][sq], piece_base, king_base);
@@ -614,27 +586,99 @@ inline fn incremental_update_side(
     }
 
     if (enable_debug_stats) debug_stats.incremental_side_updates[c_index] += 1;
-    std.mem.copyForwards(i16, accumulator.accumulation[c_index][0..], prev_accu.accumulation[c_index][0..]);
     var bitboard = pos.piece_bb[position.Piece.make_piece(c, PieceType.King).toU4()];
     const kingSquare = bb.pop_lsb(&bitboard);
-    const orientedKingSquare = OrientedSquare[c_index][kingSquare];
-    const king_base = KingBucketBase[orientedKingSquare];
+    const king_base = KingBucketBase[OrientedSquare[c_index][kingSquare]];
     const accumulation = &accumulator.accumulation[c_index];
+    const prev_accumulation = &prev_accu.accumulation[c_index];
+    const Vec16I16 = @Vector(16, i16);
 
-    switch (dp.count) {
-        1 => {
-            apply_feature_delta(accumulation, PieceToIndex[c_index][dp.pieces[0]], dp.from[0], dp.to[0], king_base, c_index);
+    // Collect weight row base offsets for all sub (from-square) and add (to-square) operations.
+    // These are loop-invariant, computed once here before the hot YMM loop below.
+    var sub_off: [3]usize = undefined;
+    var add_off: [3]usize = undefined;
+    var n_sub: usize = 0;
+    var n_add: usize = 0;
+    for (0..dp.count) |i| {
+        const pi = PieceToIndex[c_index][dp.pieces[i]];
+        if (dp.from[i]) |sq| {
+            sub_off[n_sub] = FT_HALF_DIM * make_index_from_bases(OrientedSquare[c_index][sq], pi, king_base);
+            n_sub += 1;
+        }
+        if (dp.to[i]) |sq| {
+            add_off[n_add] = FT_HALF_DIM * make_index_from_bases(OrientedSquare[c_index][sq], pi, king_base);
+            n_add += 1;
+        }
+    }
+
+    // Fused single-pass: reads prev_accumulation directly instead of copy-then-modify,
+    // cutting memory traffic by ~50% for the two common cases (quiet moves, captures).
+    switch (n_sub * 4 + n_add) {
+        1 * 4 + 1 => { // quiet move or promotion without capture
+            var j: usize = 0;
+            while (j < FT_HALF_DIM) : (j += 16) {
+                const v: Vec16I16 = prev_accumulation[j..][0..16].*;
+                const s: Vec16I16 = ft_ws[sub_off[0] + j ..][0..16].*;
+                const a: Vec16I16 = ft_ws[add_off[0] + j ..][0..16].*;
+                accumulation[j..][0..16].* = (v - s) + a;
+            }
         },
-        2 => {
-            apply_feature_delta(accumulation, PieceToIndex[c_index][dp.pieces[0]], dp.from[0], dp.to[0], king_base, c_index);
-            apply_feature_delta(accumulation, PieceToIndex[c_index][dp.pieces[1]], dp.from[1], dp.to[1], king_base, c_index);
+        2 * 4 + 1 => { // capture, en passant, or capture promotion
+            var j: usize = 0;
+            while (j < FT_HALF_DIM) : (j += 16) {
+                var v: Vec16I16 = prev_accumulation[j..][0..16].*;
+                v = v - @as(Vec16I16, ft_ws[sub_off[0] + j ..][0..16].*);
+                v = v - @as(Vec16I16, ft_ws[sub_off[1] + j ..][0..16].*);
+                v = v + @as(Vec16I16, ft_ws[add_off[0] + j ..][0..16].*);
+                accumulation[j..][0..16].* = v;
+            }
         },
-        3 => {
-            apply_feature_delta(accumulation, PieceToIndex[c_index][dp.pieces[0]], dp.from[0], dp.to[0], king_base, c_index);
-            apply_feature_delta(accumulation, PieceToIndex[c_index][dp.pieces[1]], dp.from[1], dp.to[1], king_base, c_index);
-            apply_feature_delta(accumulation, PieceToIndex[c_index][dp.pieces[2]], dp.from[2], dp.to[2], king_base, c_index);
+        else => { // fallback for rare cases (castle partial, special promotions, etc.)
+            std.mem.copyForwards(i16, accumulation[0..], prev_accumulation[0..]);
+            for (sub_off[0..n_sub]) |off| {
+                var j: usize = 0;
+                while (j < FT_HALF_DIM) : (j += 16) {
+                    accumulation[j..][0..16].* = @as(Vec16I16, accumulation[j..][0..16].*) - @as(Vec16I16, ft_ws[off + j ..][0..16].*);
+                }
+            }
+            for (add_off[0..n_add]) |off| {
+                var j: usize = 0;
+                while (j < FT_HALF_DIM) : (j += 16) {
+                    accumulation[j..][0..16].* = @as(Vec16I16, accumulation[j..][0..16].*) + @as(Vec16I16, ft_ws[off + j ..][0..16].*);
+                }
+            }
         },
-        else => unreachable,
+    }
+}
+
+/// Prefetch FT weight rows that will be needed for the upcoming incremental_update.
+/// Call before pos.play() to hide L3 latency behind other search work.
+/// For quiet moves: 2 rows per side = 4 prefetches.
+/// For captures: 3 rows per side = 6 prefetches.
+/// King moves skip prefetch (they trigger a full accumulator refresh).
+pub fn prefetch_ft_update(pos: *const Position, piece: Piece, move: Move) void {
+    if (piece.type_of() == PieceType.King) return;
+
+    const piece_u4 = piece.toU4();
+    const from = move.from;
+    const to = move.to;
+    const is_std_capture = move.flags == MoveFlags.CAPTURE;
+    const captured_u4: u4 = if (is_std_capture) pos.board[to].toU4() else 0;
+
+    inline for (0..2) |c_index| {
+        const king_u4: u4 = if (c_index == 0) Piece.WHITE_KING.toU4() else Piece.BLACK_KING.toU4();
+        const king_bb = pos.piece_bb[king_u4];
+        const king_sq = bb.get_ls1b_index(king_bb);
+        const king_base = KingBucketBase[OrientedSquare[c_index][king_sq]];
+        const piece_base = PieceToIndex[c_index][piece_u4];
+
+        @prefetch(&ft_ws[FT_HALF_DIM * (king_base + piece_base + OrientedSquare[c_index][from])], .{ .rw = .read, .locality = 2, .cache = .data });
+        @prefetch(&ft_ws[FT_HALF_DIM * (king_base + piece_base + OrientedSquare[c_index][to])], .{ .rw = .read, .locality = 2, .cache = .data });
+
+        if (is_std_capture) {
+            const cap_base = PieceToIndex[c_index][captured_u4];
+            @prefetch(&ft_ws[FT_HALF_DIM * (king_base + cap_base + OrientedSquare[c_index][to])], .{ .rw = .read, .locality = 2, .cache = .data });
+        }
     }
 }
 
@@ -676,39 +720,43 @@ pub fn incremental_update(pos: *Position) void {
     accumulator.computed_accumulation = true;
 }
 
-pub fn load_layer1(nnue_data: []u8) !void {
-    var offset: usize = NN_START + 4;
-    for (0..l1_biases.len) |i| {
-        l1_biases[i] = read_bias(nnue_data, offset);
-        offset += @sizeOf(i32);
-    }
-
-    // Transpose weights[input][output] => weights[output][input]
-    const L1_INPUTS = L1_SIZE; // typically 16 * 2 = 32
-    const L1_OUTPUTS = L1_DIM; // 16
-    for (0..L1_OUTPUTS) |d| {
-        for (0..L1_INPUTS) |s| {
-            l1_weights[d * L1_INPUTS + s] = read_weight(nnue_data, offset);
-            offset += @sizeOf(i8);
+pub fn load_all_fc_layers(nnue_data: []u8) !void {
+    var offset: usize = NN_START + 4; // skip FC_HASH
+    for (0..N_LS_BUCKETS) |b| {
+        for (0..L1_DIM) |i| {
+            l1_biases[b][i] = read_bias(nnue_data, offset);
+            offset += @sizeOf(i32);
         }
-    }
-}
-
-pub fn load_layer2(nnue_data: []u8) !void {
-    var offset: usize = NN_START + 4 +
-        L1_DIM * @sizeOf(i32) +
-        L1_DIM * L1_SIZE * @sizeOf(i8);
-
-    for (0..l2_biases.len) |i| {
-        l2_biases[i] = read_bias(nnue_data, offset);
+        for (0..L1_DIM) |d| {
+            for (0..L1_SIZE) |s| {
+                l1_weights[b][d * L1_SIZE + s] = read_weight(nnue_data, offset);
+                offset += @sizeOf(i8);
+            }
+        }
+        for (0..L2_DIM) |i| {
+            l2_biases[b][i] = read_bias(nnue_data, offset);
+            offset += @sizeOf(i32);
+        }
+        for (0..L2_DIM) |d| {
+            for (0..L2_SIZE) |s| {
+                l2_weights[b][d * L2_SIZE + s] = read_weight(nnue_data, offset);
+                offset += @sizeOf(i8);
+            }
+        }
+        for (0..OUT_DIM) |i| {
+            out_biases[b][i] = read_bias(nnue_data, offset);
+            offset += @sizeOf(i32);
+        }
+        for (0..OUT_DIM) |d| {
+            for (0..OUT_SIZE) |s| {
+                out_weights[b][s * OUT_DIM + d] = read_weight(nnue_data, offset);
+                offset += @sizeOf(i8);
+            }
+        }
+        psqt_biases[b] = read_bias(nnue_data, offset);
         offset += @sizeOf(i32);
-    }
-
-    const L2_INPUTS = L2_SIZE; // 16
-    const L2_OUTPUTS = L2_DIM; // 16
-    for (0..L2_OUTPUTS) |d| {
-        for (0..L2_INPUTS) |s| {
-            l2_weights[d * L2_INPUTS + s] = read_weight(nnue_data, offset);
+        for (0..FT_OUT_DIM) |i| {
+            psqt_weights[b][i] = read_weight(nnue_data, offset);
             offset += @sizeOf(i8);
         }
     }
@@ -755,10 +803,51 @@ fn transform(
 
         const c1 = @min(@max(v1, zero), max127);
         const c2 = @min(@max(v2, zero), max127);
-
         output[i..][0..16].* = @as(VecU8, @intCast(c1));
         output[FT_HALF_DIM + i ..][0..16].* = @as(VecU8, @intCast(c2));
     }
+}
+
+const use_avx_vnni = builtin.cpu.arch == .x86_64 and
+    std.Target.x86.featureSetHas(builtin.cpu.features, .avxvnni);
+
+// NNUE activations are clipped to 0..127. Each adjacent pair therefore
+// fits in i16 even for weights -128 or 127, so VPMADDUBSW does not saturate.
+// VPMADDWD then sums pairs into the same eight i32 lanes as VPDPBUSD.
+inline fn dot_product_avx2(acc: @Vector(8, i32), a: @Vector(32, u8), b: @Vector(32, i8)) @Vector(8, i32) {
+    const pairs = asm ("vpmaddubsw %[b], %[a], %[out]"
+        : [out] "=x" (-> @Vector(16, i16)),
+        : [a] "x" (a),
+          [b] "x" (b),
+    );
+    const sums = asm ("vpmaddwd %[ones], %[pairs], %[out]"
+        : [out] "=x" (-> @Vector(8, i32)),
+        : [pairs] "x" (pairs),
+          [ones] "x" (@as(@Vector(16, i16), @splat(1))),
+    );
+    return acc + sums;
+}
+
+inline fn vpdpbusd_vex(acc: @Vector(8, i32), a: @Vector(32, u8), b: @Vector(32, i8)) @Vector(8, i32) {
+    if (comptime !use_avx_vnni) return dot_product_avx2(acc, a, b);
+    return asm volatile ("{vex} vpdpbusd %[b], %[a], %[acc]"
+        : [acc] "=x" (-> @Vector(8, i32)),
+        : [init] "0" (acc),
+          [a] "x" (a),
+          [b] "x" (b),
+    );
+}
+
+// VPDPBUSD with weight loaded directly from memory (no register needed for weight).
+// This frees a YMM register, allowing all 8 input chunks to stay in registers simultaneously.
+inline fn vpdpbusd_mem(acc: @Vector(8, i32), a: @Vector(32, u8), b_ptr: [*]const i8) @Vector(8, i32) {
+    if (comptime !use_avx_vnni) return dot_product_avx2(acc, a, b_ptr[0..32].*);
+    return asm volatile ("{vex} vpdpbusd (%[b]), %[a], %[acc]"
+        : [acc] "=x" (-> @Vector(8, i32)),
+        : [init] "0" (acc),
+          [a] "x" (a),
+          [b] "r" (b_ptr),
+    );
 }
 
 inline fn affine(
@@ -769,35 +858,100 @@ inline fn affine(
     comptime input_len: usize,
     comptime output_len: usize,
 ) void {
-    if (comptime input_len >= 32 and input_len % 32 == 0) {
-        // Fast path: VPMADDUBSW + VPMADDWD, processes 32 elements per iteration.
-        // VPMADDUBSW: 32 (u8 × i8) pairs → 16 i16, adds adjacent products.
-        //   No saturation: max pair sum = 127×127 + 127×127 = 32 258 < 32 767.
-        // VPMADDWD × kOnes: 16 i16 → 8 i32, sums adjacent pairs.
-        // Avoids explicit widening to i32 and uses ~3 instructions per 32 elements
-        // instead of the ~12 that the scalar-extend + VPMULLD path would need.
-        const kOnes: @Vector(16, i16) = @splat(1);
+    if (comptime input_len == 256 and output_len % 8 == 0) {
+        // Optimal L1 path: preload all 8 input chunks into 8 YMM registers (loop-invariant),
+        // use 8 accumulator YMMs for 8-way ILP, and load weights via memory operand.
+        // All 16 YMM registers are used: 8 for input + 8 for accumulators. No weight register.
+        const x0: @Vector(32, u8) = input[0..][0..32].*;
+        const x1: @Vector(32, u8) = input[32..][0..32].*;
+        const x2: @Vector(32, u8) = input[64..][0..32].*;
+        const x3: @Vector(32, u8) = input[96..][0..32].*;
+        const x4: @Vector(32, u8) = input[128..][0..32].*;
+        const x5: @Vector(32, u8) = input[160..][0..32].*;
+        const x6: @Vector(32, u8) = input[192..][0..32].*;
+        const x7: @Vector(32, u8) = input[224..][0..32].*;
+
+        var out_block: usize = 0;
+        while (out_block < output_len) : (out_block += 8) {
+            var a0: @Vector(8, i32) = @splat(0);
+            var a1: @Vector(8, i32) = @splat(0);
+            var a2: @Vector(8, i32) = @splat(0);
+            var a3: @Vector(8, i32) = @splat(0);
+            var a4: @Vector(8, i32) = @splat(0);
+            var a5: @Vector(8, i32) = @splat(0);
+            var a6: @Vector(8, i32) = @splat(0);
+            var a7: @Vector(8, i32) = @splat(0);
+            const wp = weights.ptr + out_block * input_len;
+            comptime var k: usize = 0;
+            inline while (k < 8) : (k += 1) {
+                const xk: @Vector(32, u8) = switch (k) {
+                    0 => x0,
+                    1 => x1,
+                    2 => x2,
+                    3 => x3,
+                    4 => x4,
+                    5 => x5,
+                    6 => x6,
+                    else => x7,
+                };
+                a0 = vpdpbusd_mem(a0, xk, wp + 0 * 256 + k * 32);
+                a1 = vpdpbusd_mem(a1, xk, wp + 1 * 256 + k * 32);
+                a2 = vpdpbusd_mem(a2, xk, wp + 2 * 256 + k * 32);
+                a3 = vpdpbusd_mem(a3, xk, wp + 3 * 256 + k * 32);
+                a4 = vpdpbusd_mem(a4, xk, wp + 4 * 256 + k * 32);
+                a5 = vpdpbusd_mem(a5, xk, wp + 5 * 256 + k * 32);
+                a6 = vpdpbusd_mem(a6, xk, wp + 6 * 256 + k * 32);
+                a7 = vpdpbusd_mem(a7, xk, wp + 7 * 256 + k * 32);
+            }
+            inline for ([8]@Vector(8, i32){ a0, a1, a2, a3, a4, a5, a6, a7 }, 0..) |acc, j| {
+                var s = biases[out_block + j] + @reduce(.Add, acc);
+                s = std.math.clamp(s >> 6, 0, 127);
+                output[out_block + j] = @intCast(s);
+            }
+        }
+    } else if (comptime input_len >= 32 and input_len % 32 == 0 and output_len % 8 == 0) {
+        // 8-way tiled VPDPBUSD for other input sizes
+        comptime var out_block: usize = 0;
+        inline while (out_block < output_len) : (out_block += 8) {
+            var a0: @Vector(8, i32) = @splat(0);
+            var a1: @Vector(8, i32) = @splat(0);
+            var a2: @Vector(8, i32) = @splat(0);
+            var a3: @Vector(8, i32) = @splat(0);
+            var a4: @Vector(8, i32) = @splat(0);
+            var a5: @Vector(8, i32) = @splat(0);
+            var a6: @Vector(8, i32) = @splat(0);
+            var a7: @Vector(8, i32) = @splat(0);
+            var i: usize = 0;
+            while (i + 32 <= input_len) : (i += 32) {
+                const x: @Vector(32, u8) = input[i..][0..32].*;
+                a0 = vpdpbusd_vex(a0, x, weights[(out_block + 0) * input_len + i ..][0..32].*);
+                a1 = vpdpbusd_vex(a1, x, weights[(out_block + 1) * input_len + i ..][0..32].*);
+                a2 = vpdpbusd_vex(a2, x, weights[(out_block + 2) * input_len + i ..][0..32].*);
+                a3 = vpdpbusd_vex(a3, x, weights[(out_block + 3) * input_len + i ..][0..32].*);
+                a4 = vpdpbusd_vex(a4, x, weights[(out_block + 4) * input_len + i ..][0..32].*);
+                a5 = vpdpbusd_vex(a5, x, weights[(out_block + 5) * input_len + i ..][0..32].*);
+                a6 = vpdpbusd_vex(a6, x, weights[(out_block + 6) * input_len + i ..][0..32].*);
+                a7 = vpdpbusd_vex(a7, x, weights[(out_block + 7) * input_len + i ..][0..32].*);
+            }
+            inline for ([8]@Vector(8, i32){ a0, a1, a2, a3, a4, a5, a6, a7 }, 0..) |acc, k| {
+                var s = biases[out_block + k] + @reduce(.Add, acc);
+                s = std.math.clamp(s >> 6, 0, 127);
+                output[out_block + k] = @intCast(s);
+            }
+        }
+    } else if (comptime input_len >= 32 and input_len % 32 == 0) {
+        // Non-tiled VPDPBUSD path (for output_len not divisible by 8)
         comptime var out_idx: usize = 0;
         inline while (out_idx < output_len) : (out_idx += 1) {
-            var sum = biases[out_idx];
             var vec_sum: @Vector(8, i32) = @splat(0);
             const w_base = comptime out_idx * input_len;
             var i: usize = 0;
             while (i + 32 <= input_len) : (i += 32) {
                 const x_chunk: @Vector(32, u8) = input[i..][0..32].*;
                 const w_chunk: @Vector(32, i8) = weights[w_base + i ..][0..32].*;
-                const maddubs: @Vector(16, i16) = asm volatile (
-                    "vpmaddubsw %[w], %[x], %[r]"
-                    : [r] "=x" (-> @Vector(16, i16))
-                    : [x] "x" (x_chunk), [w] "x" (w_chunk)
-                );
-                vec_sum += asm volatile (
-                    "vpmaddwd %[ones], %[a], %[r]"
-                    : [r] "=x" (-> @Vector(8, i32))
-                    : [a] "x" (maddubs), [ones] "x" (kOnes)
-                );
+                vec_sum = vpdpbusd_vex(vec_sum, x_chunk, w_chunk);
             }
-            sum += @reduce(.Add, vec_sum);
+            var sum = biases[out_idx] + @reduce(.Add, vec_sum);
             sum = std.math.clamp(sum >> 6, 0, 127);
             output[out_idx] = @intCast(sum);
         }
@@ -837,25 +991,44 @@ inline fn affine(
 //     return @as(i32, @intCast(ret));
 // }
 
-pub fn evaluate(curr_accu: Accumulator, comptime player: Color) i32 {
+pub fn get_layer_stack_bucket(pos: *const Position) usize {
+    var all_pieces: u64 = 0;
+    for (pos.piece_bb) |bb_val| all_pieces |= bb_val;
+    const piece_count: usize = @popCount(all_pieces);
+    return if (piece_count == 0) 0 else @min((piece_count - 1) / 4, N_LS_BUCKETS - 1);
+}
+
+pub fn evaluate(curr_accu: Accumulator, comptime player: Color, bucket: usize) i32 {
     const FV_SCALE = 16;
-    //const QA = 127;
 
     var input: [FT_OUT_DIM]u8 align(32) = undefined;
     var l1_out: [L2]u8 align(32) = undefined;
-    var l2_out: [L2]u8 align(32) = undefined;
+    var l2_out: [L3]u8 align(32) = undefined;
 
     transform(curr_accu, player, &input);
-    affine(&input, &l1_out, &l1_biases, &l1_weights, FT_OUT_DIM, L1_DIM);
-    affine(&l1_out, &l2_out, &l2_biases, &l2_weights, L2_SIZE, L2_DIM);
+    affine(&input, &l1_out, &l1_biases[bucket], &l1_weights[bucket], FT_OUT_DIM, L1_DIM);
+    affine(&l1_out, &l2_out, &l2_biases[bucket], &l2_weights[bucket], L2_SIZE, L2_DIM);
 
-    var sum: i32 = out_biases[0];
-    var i: usize = 0;
-    while (i < OUT_SIZE) : (i += 1) {
-        sum += @as(i32, l2_out[i]) * @as(i32, out_weights[i]);
+    // Output layer dot product: 32 u8 × 32 i8 → i32 via VPDPBUSD (single pass)
+    var out_acc: @Vector(8, i32) = @splat(0);
+    {
+        const out_x: @Vector(32, u8) = l2_out[0..32].*;
+        const out_w: @Vector(32, i8) = out_weights[bucket][0..32].*;
+        out_acc = vpdpbusd_vex(out_acc, out_x, out_w);
     }
+    const sum: i32 = out_biases[bucket][0] + @reduce(.Add, out_acc);
 
-    return @divTrunc(sum, FV_SCALE);
+    // PSQT dot product: 256 u8 × 256 i8 → i32 via 8 VPDPBUSD passes
+    var psqt_vec: @Vector(8, i32) = @splat(0);
+    comptime var j: usize = 0;
+    inline while (j + 32 <= FT_OUT_DIM) : (j += 32) {
+        const psqt_x: @Vector(32, u8) = input[j..][0..32].*;
+        const psqt_w: @Vector(32, i8) = psqt_weights[bucket][j..][0..32].*;
+        psqt_vec = vpdpbusd_vex(psqt_vec, psqt_x, psqt_w);
+    }
+    const psqt_sum: i32 = psqt_biases[bucket] + @reduce(.Add, psqt_vec);
+
+    return @divTrunc(sum + psqt_sum, FV_SCALE);
 }
 
 fn print_microbench_result(writer: anytype, name: []const u8, total_ops: usize, nanos: u64, checksum: i64) !void {
@@ -933,7 +1106,7 @@ pub fn microbench(allocator: std.mem.Allocator, iterations: usize, writer: anyty
             transform(accumulators[idx], .Black, &transformed[idx]);
         }
 
-            affine(&transformed[idx], &l1_bufs[idx], &l1_biases, &l1_weights, FT_OUT_DIM, L1_DIM);
+        affine(&transformed[idx], &l1_bufs[idx], &l1_biases[0], &l1_weights[0], FT_OUT_DIM, L1_DIM);
 
         switch (phases[idx]) {
             .opening => {
@@ -958,8 +1131,8 @@ pub fn microbench(allocator: std.mem.Allocator, iterations: usize, writer: anyty
     var checksum: i64 = 0;
     var timer = try compat_timer.Timer.start();
     for (0..iterations) |_| {
-        for (positions) |pos| {
-            const acc = refresh_accumulator(&pos);
+        for (0..positions.len) |idx| {
+            const acc = refresh_accumulator(&positions[idx]);
             checksum += acc.accumulation[0][0] + acc.accumulation[1][0];
             std.mem.doNotOptimizeAway(acc);
         }
@@ -1011,7 +1184,7 @@ pub fn microbench(allocator: std.mem.Allocator, iterations: usize, writer: anyty
     for (0..iterations) |_| {
         for (transformed) |input| {
             var out: [L1_DIM]u8 align(32) = undefined;
-            affine(&input, &out, &l1_biases, &l1_weights, FT_OUT_DIM, L1_DIM);
+            affine(&input, &out, &l1_biases[0], &l1_weights[0], FT_OUT_DIM, L1_DIM);
             checksum += out[3] + out[11];
             std.mem.doNotOptimizeAway(out);
         }
@@ -1023,7 +1196,7 @@ pub fn microbench(allocator: std.mem.Allocator, iterations: usize, writer: anyty
     for (0..iterations) |_| {
         for (l1_bufs) |input| {
             var out: [L2_DIM]u8 align(32) = undefined;
-            affine(&input, &out, &l2_biases, &l2_weights, L2_SIZE, L2_DIM);
+            affine(&input, &out, &l2_biases[0], &l2_weights[0], L2_SIZE, L2_DIM);
             checksum += out[5] + out[13];
             std.mem.doNotOptimizeAway(out);
         }
@@ -1033,14 +1206,77 @@ pub fn microbench(allocator: std.mem.Allocator, iterations: usize, writer: anyty
     checksum = 0;
     timer = try compat_timer.Timer.start();
     for (0..iterations) |_| {
-        for (positions, 0..) |pos, idx| {
-            const score = if (pos.side_to_play == .White)
-                evaluate(accumulators[idx], .White)
+        for (0..positions.len) |idx| {
+            const bucket = get_layer_stack_bucket(&positions[idx]);
+            const score = if (positions[idx].side_to_play == .White)
+                evaluate(accumulators[idx], .White, bucket)
             else
-                evaluate(accumulators[idx], .Black);
+                evaluate(accumulators[idx], .Black, bucket);
             checksum += score;
             std.mem.doNotOptimizeAway(score);
         }
     }
     try print_microbench_result(writer, "evaluate", total_ops, timer.read(), checksum);
+
+    // incremental_update is the actual hot per-node NNUE call during search
+    // refresh_accumulator above only fires on king moves. Benchmark the two
+    // common fused paths in incremental_update_side directly (quiet: 1 sub +
+    // 1 add; capture: 2 sub + 1 add); square/piece values below don't need to
+    // reflect a legal move, since incremental_update_side only ever indexes
+    // ft_ws with them and never consults pos.piece_bb.
+    var quiet_dp: DeltaPieces = .{};
+    quiet_dp.move_piece_quiet(Piece.WHITE_KNIGHT, 6, 21);
+    var capture_dp: DeltaPieces = .{};
+    capture_dp.move_piece(Piece.WHITE_KNIGHT, Piece.BLACK_BISHOP, 21, 36);
+
+    checksum = 0;
+    timer = try compat_timer.Timer.start();
+    for (0..iterations) |_| {
+        for (0..positions.len) |idx| {
+            var acc: Accumulator = .{};
+            incremental_update_side(&positions[idx], &acc, &accumulators[idx], &quiet_dp, .White);
+            incremental_update_side(&positions[idx], &acc, &accumulators[idx], &quiet_dp, .Black);
+            checksum += acc.accumulation[0][0] + acc.accumulation[1][0];
+            std.mem.doNotOptimizeAway(acc);
+        }
+    }
+    try print_microbench_result(writer, "incremental_update_quiet", total_ops, timer.read(), checksum);
+
+    checksum = 0;
+    timer = try compat_timer.Timer.start();
+    for (0..iterations) |_| {
+        for (0..positions.len) |idx| {
+            var acc: Accumulator = .{};
+            incremental_update_side(&positions[idx], &acc, &accumulators[idx], &capture_dp, .White);
+            incremental_update_side(&positions[idx], &acc, &accumulators[idx], &capture_dp, .Black);
+            checksum += acc.accumulation[0][0] + acc.accumulation[1][0];
+            std.mem.doNotOptimizeAway(acc);
+        }
+    }
+    try print_microbench_result(writer, "incremental_update_capture", total_ops, timer.read(), checksum);
+}
+
+test "NNUE AVX2 and selected dot products match scalar clipped activations" {
+    for (0..260) |iteration| {
+        var input: [32]u8 = undefined;
+        var weights: [32]i8 = undefined;
+        for (0..32) |i| {
+            input[i] = if (iteration >= 256) 127 else @intCast((iteration * 13 + i * 37) % 128);
+            weights[i] = if (iteration == 256) -128 else if (iteration == 257) 127 else @intCast(@as(i32, @intCast((iteration * 29 + i * 71) % 256)) - 128);
+        }
+        const initial: @Vector(8, i32) = @splat(37);
+        const fallback = dot_product_avx2(initial, input, weights);
+        const selected = vpdpbusd_vex(initial, input, weights);
+        const memory = vpdpbusd_mem(initial, input, &weights);
+        for (0..8) |lane| {
+            var expected: i32 = 37;
+            for (0..4) |j| {
+                const i = lane * 4 + j;
+                expected += @as(i32, input[i]) * @as(i32, weights[i]);
+            }
+            try std.testing.expectEqual(expected, fallback[lane]);
+            try std.testing.expectEqual(expected, selected[lane]);
+            try std.testing.expectEqual(expected, memory[lane]);
+        }
+    }
 }

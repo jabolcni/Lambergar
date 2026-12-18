@@ -84,6 +84,7 @@ using namespace std;
 #define LOCK_INIT(x)
 #define LOCK_DESTROY(x)
 #define LOCK(x) x.lock()
+#define TRYLOCK(x) ((x).try_lock() ? 0 : 1)
 #define UNLOCK(x) x.unlock()
 
 #else
@@ -92,12 +93,14 @@ using namespace std;
 #define LOCK_INIT(x) pthread_mutex_init(&(x), NULL)
 #define LOCK_DESTROY(x) pthread_mutex_destroy(&(x))
 #define LOCK(x) pthread_mutex_lock(&(x))
+#define TRYLOCK(x) pthread_mutex_trylock(&(x))
 #define UNLOCK(x) pthread_mutex_unlock(&(x))
 #else
 #define LOCK_T HANDLE
 #define LOCK_INIT(x) do { x = CreateMutex(NULL, FALSE, NULL); } while (0)
 #define LOCK_DESTROY(x) CloseHandle(x)
 #define LOCK(x) WaitForSingleObject(x, INFINITE)
+#define TRYLOCK(x) (WaitForSingleObject(x, 0) == WAIT_OBJECT_0 ? 0 : 1)
 #define UNLOCK(x) ReleaseMutex(x)
 #endif
 
@@ -107,6 +110,7 @@ using namespace std;
 #define LOCK_INIT(x)    /* NOP */
 #define LOCK_DESTROY(x) /* NOP */
 #define LOCK(x)         /* NOP */
+#define TRYLOCK(x)      0
 #define UNLOCK(x)       /* NOP */
 #endif
 
@@ -342,6 +346,11 @@ static FD open_tb(const char *str, const char *suffix)
 #endif
     free(file);
     if (fd != FD_ERR) {
+#ifdef POSIX_FADV_WILLNEED
+      /* Async prefetch entire file into page cache at first open.
+         Prevents multi-process page fault storms on first TB probe. */
+      posix_fadvise(fd, 0, 0, POSIX_FADV_WILLNEED);
+#endif
       return fd;
     }
   }
@@ -474,6 +483,7 @@ struct BaseEntry {
     uint8_t pawns[2];
   };
   bool dtmLossOnly;
+  char name[16];
 };
 
 struct PieceEntry {
@@ -775,6 +785,8 @@ static void init_tb(char *str)
 
   struct BaseEntry *be = hasPawns ? &pawnEntry[tbNumPawn++].be
                                   : &pieceEntry[tbNumPiece++].be;
+  strncpy(be->name, str, 15);
+  be->name[15] = '\0';
   be->hasPawns = hasPawns;
   be->key = key;
   be->symmetric = key == key2;
@@ -814,6 +826,35 @@ static void init_tb(char *str)
   add_to_hash(be, key);
   if (key != key2)
     add_to_hash(be, key2);
+}
+
+static bool init_table(struct BaseEntry *be, const char *str, int type);
+
+void tb_warm_all_tables(void) {
+  LOCK(tbMutex);
+  for (int i = 0; i < tbNumPiece; i++) {
+    struct BaseEntry *be = &pieceEntry[i].be;
+    if (!atomic_load_explicit(&be->ready[WDL], memory_order_relaxed)) {
+      if (init_table(be, be->name, WDL))
+        atomic_store_explicit(&be->ready[WDL], true, memory_order_release);
+    }
+    if (be->hasDtz && !atomic_load_explicit(&be->ready[DTZ], memory_order_relaxed)) {
+      if (init_table(be, be->name, DTZ))
+        atomic_store_explicit(&be->ready[DTZ], true, memory_order_release);
+    }
+  }
+  for (int i = 0; i < tbNumPawn; i++) {
+    struct BaseEntry *be = &pawnEntry[i].be;
+    if (!atomic_load_explicit(&be->ready[WDL], memory_order_relaxed)) {
+      if (init_table(be, be->name, WDL))
+        atomic_store_explicit(&be->ready[WDL], true, memory_order_release);
+    }
+    if (be->hasDtz && !atomic_load_explicit(&be->ready[DTZ], memory_order_relaxed)) {
+      if (init_table(be, be->name, DTZ))
+        atomic_store_explicit(&be->ready[DTZ], true, memory_order_release);
+    }
+  }
+  UNLOCK(tbMutex);
 }
 
 #define PIECE(x) ((struct PieceEntry *)(x))
@@ -1782,7 +1823,7 @@ static int probe_table(const Pos *pos, int s, int *success, const int type)
 
   // Use double-checked locking to reduce locking overhead
   if (!atomic_load_explicit(&be->ready[type], memory_order_acquire)) {
-    LOCK(tbMutex);
+    if (TRYLOCK(tbMutex) != 0) { *success = 0; return 0; }
     if (atomic_load_explicit(&tbHash[hashIdx].error, memory_order_relaxed)) {
       *success = 0;
       UNLOCK(tbMutex);

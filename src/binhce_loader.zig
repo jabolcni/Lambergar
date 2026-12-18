@@ -44,8 +44,8 @@ fn file_read_all(file: compat.File, offset: u64, buffer: []u8) !void {
     try compat.fileReadAtAll(file, offset, buffer);
 }
 
-// Load binhce file and return data arrays
-// Caller must call binhce_free() to release memory
+/// Load binhce file and return data arrays
+/// Caller must call binhce_free() to release memory
 export fn binhce_load(path: [*:0]const u8, load_features: bool, out_data: *LoadedData) LoadError {
     const path_slice = std.mem.span(path);
 
@@ -140,7 +140,7 @@ export fn binhce_load(path: [*:0]const u8, load_features: bool, out_data: *Loade
     return LoadError.Success;
 }
 
-// Free memory allocated by binhce_load
+/// Free memory allocated by binhce_load
 export fn binhce_free(data: *LoadedData) void {
     if (data.count == 0) return;
 
@@ -154,8 +154,8 @@ export fn binhce_free(data: *LoadedData) void {
     data.count = 0;
 }
 
-// Load specific records from binhce file by index
-// Caller must call binhce_free() to release memory
+/// Load specific records from binhce file by index
+/// Caller must call binhce_free() to release memory
 export fn binhce_load_selective(path: [*:0]const u8, indices: [*]const usize, index_count: usize, out_data: *LoadedData) LoadError {
     const path_slice = std.mem.span(path);
 
@@ -209,7 +209,7 @@ export fn binhce_load_selective(path: [*:0]const u8, indices: [*]const usize, in
     return LoadError.Success;
 }
 
-// Get version string
+/// Get version string
 export fn binhce_version() [*:0]const u8 {
     return "1.0.0";
 }

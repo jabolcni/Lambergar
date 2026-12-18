@@ -56,7 +56,7 @@ pub const SQUARE_BB = [_]u64{
 pub const WHITE_FIELDS: u64 = 0xaa55aa55aa55aa55;
 pub const BLACK_FIELDS: u64 = 0x55aa55aa55aa55aa;
 
-////////
+///////////
 
 pub fn get_bit(bitboard: u64, square: Square) bool {
     //var one64: u64 = 1;
@@ -82,7 +82,7 @@ pub fn print_bitboard(bitboard: u64) void {
     std.debug.print(" Bitboard: 0b{b}\n\n", .{bitboard});
 }
 
-////////
+///////////
 
 pub const k1: u64 = 0x5555555555555555;
 pub const k2: u64 = 0x3333333333333333;

@@ -18,7 +18,7 @@ const SQUARE_BB = bb.SQUARE_BB;
 
 const get_ls1b_index = bb.get_ls1b_index;
 
-// A simple iterator for all 64 squares.
+/// A simple iterator for all 64 squares.
 pub const sq_iter = [_]usize{
     0,  1,  2,  3,  4,  5,  6,  7,
     8,  9,  10, 11, 12, 13, 14, 15,
@@ -30,7 +30,7 @@ pub const sq_iter = [_]usize{
     56, 57, 58, 59, 60, 61, 62, 63,
 };
 
-// Maps a square index (0-63) to its algebraic notation string (e.g., "a1", "h8").
+/// Maps a square index (0-63) to its algebraic notation string (e.g., "a1", "h8").
 pub const sq_to_coord = [65][:0]const u8{
     // zig fmt: off
     "a1", "b1", "c1", "d1", "e1", "f1", "g1", "h1",
@@ -45,7 +45,7 @@ pub const sq_to_coord = [65][:0]const u8{
     // zig fmt: on
 }; 
 
-// Represents a square on the chessboard, from a1 (0) to h8 (63).
+/// Represents a square on the chessboard, from a1 (0) to h8 (63).
 pub const Square = enum(u7) {
     // zig fmt: off
     a1, b1, c1, d1, e1, f1, g1, h1,
@@ -59,73 +59,73 @@ pub const Square = enum(u7) {
     NO_SQUARE,
     // zig fmt: on
 
-    // Converts the square to a `usize` index.
+    /// Converts the square to a `usize` index.
     pub fn toU(self: Square) usize {
         return @as(usize, @intFromEnum(self));
     }
 
-    // Converts the square to a `u7` integer.
+    /// Converts the square to a `u7` integer.
     pub fn toU7(self: Square) u7 {
         return @as(u7, @intFromEnum(self));
     }
 
-    // Converts the square to a `u6` integer, suitable for bitboard indices.
+    /// Converts the square to a `u6` integer, suitable for bitboard indices.
     pub fn toU6(self: Square) u6 {
         return @as(u6, @truncate(@intFromEnum(self)));
     }
 
-    // Creates a `Square` from a `usize` index.
+    /// Creates a `Square` from a `usize` index.
     pub fn fromInt(square: usize) Square {
         return @enumFromInt(square);
     }
 
-    // Creates a `Square` from a `u6` index.
+    /// Creates a `Square` from a `u6` index.
     pub fn fromU6(square: u6) Square {
         return @enumFromInt(square);
     }
 
-    // Creates a `Square` from an algebraic notation string (e.g., "e4").
+    /// Creates a `Square` from an algebraic notation string (e.g., "e4").
     pub fn from_str(str: []const u8) Square {
         return @enumFromInt((str[1] - '1') * 8 + (str[0] - 'a'));
     }
 
-    // Gets the rank of the square.
+    /// Gets the rank of the square.
     pub fn rank_of(self: Square) Rank {
         return @as(Rank, @enumFromInt(@intFromEnum(self) >> 3));
     }
 
-    // Gets the file of the square.
+    /// Gets the file of the square.
     pub fn file_of(self: Square) File {
         return @as(File, @enumFromInt(@intFromEnum(self) & 0b111));
     }
 
-    // Gets the main diagonal index of the square.
+    /// Gets the main diagonal index of the square.
     pub fn diagonal_of(self: Square) u4 {
         return (7 + @as(u4, @intCast(self.rank_of().toU3())) - @as(u4, @intCast(self.file_of().toU3())));
     }
 
-    // Gets the anti-diagonal index of the square.
+    /// Gets the anti-diagonal index of the square.
     pub fn anti_diagonal_of(self: Square) u4 {
         return @as(u4, @intCast(self.rank_of().toU3())) + @as(u4, @intCast(self.file_of().toU3()));
     }
 
-    // Creates a `Square` from a `File` and `Rank`.
+    /// Creates a `Square` from a `File` and `Rank`.
     pub fn create_square(f: File, r: Rank) Square {
         return @as(Square, @enumFromInt(@intFromEnum(f) | (@intFromEnum(r) << 3)));
     }
 };
 
-// Gets the rank index (0-7) from a square index.
+/// Gets the rank index (0-7) from a square index.
 pub fn rank_of_iter(sq: usize) usize {
     return sq >> 3;
 }
 
-// Gets the rank index as an `isize`.
+/// Gets the rank index as an `isize`.
 pub fn rank_of_isize(sq: usize) isize {
     return @as(isize, @intCast(sq >> 3));
 }
 
-// Gets the rank index from a `u6` square index.
+/// Gets the rank index from a `u6` square index.
 pub fn rank_of_u6(sq: u6) u6 {
     return sq >> 3;
 }
@@ -135,42 +135,42 @@ pub fn relative_rank_of_u6(sq: u6, comptime c: Color) u6 {
     return if (c == Color.White) rank else 7 - rank;
 }
 
-// Gets the file index (0-7) from a square index.
+/// Gets the file index (0-7) from a square index.
 pub fn file_of_iter(sq: usize) usize {
     return sq & 0b111;
 }
 
-// Gets the file index as an `isize`.
+/// Gets the file index as an `isize`.
 pub fn file_of_isize(sq: usize) isize {
     return @as(isize, @intCast(sq & 0b111));
 }
 
-// Gets the file index from a `u6` square index.
+/// Gets the file index from a `u6` square index.
 pub fn file_of_u6(sq: u6) u6 {
     return sq & 0b111;
 }
 
-// Gets the main diagonal index from a square index.
+/// Gets the main diagonal index from a square index.
 pub fn diagonal_of_iter(sq: usize) usize {
     return 7 + rank_of_iter(sq) - file_of_iter(sq);
 }
 
-// Gets the main diagonal index from a `u6` square index.
+/// Gets the main diagonal index from a `u6` square index.
 pub fn diagonal_of_u6(sq: u6) u6 {
     return 7 + rank_of_u6(sq) - file_of_u6(sq);
 }
 
-// Gets the anti-diagonal index from a square index.
+/// Gets the anti-diagonal index from a square index.
 pub fn anti_diagonal_of_iter(sq: usize) usize {
     return rank_of_iter(sq) + file_of_iter(sq);
 }
 
-// Gets the anti-diagonal index from a `u6` square index.
+/// Gets the anti-diagonal index from a `u6` square index.
 pub fn anti_diagonal_of_u6(sq: u6) u6 {
     return rank_of_u6(sq) + file_of_u6(sq);
 }
 
-// Shifts a bitboard in a given direction.
+/// Shifts a bitboard in a given direction.
 pub inline fn shift(b: u64, comptime d: Direction) u64 {
     return switch (d) {
         Direction.NORTH => b << 8,
@@ -186,13 +186,13 @@ pub inline fn shift(b: u64, comptime d: Direction) u64 {
     };
 }
 
-// String representations for move types, used for debugging.
+/// String representations for move types, used for debugging.
 pub const MOVE_TYPESTR = [_][:0]const u8{ "", "", " O-O", " O-O-O", "N", "B", "R", "Q", " (capture)", "", " e.p.", "", "N", "B", "R", "Q" };
-// String representations for promotion pieces.
+/// String representations for promotion pieces.
 pub const PROM_TYPESTR = [_][:0]const u8{ "", "", "", "", "n", "b", "r", "q", "", "", "", "", "n", "b", "r", "q" };
 
 pub const NCOLORS: usize = 2;
-// Represents the two colors in chess.
+/// Represents the two colors in chess.
 pub const Color = enum(u4) {
     White,
     Black,
@@ -208,7 +208,7 @@ pub const Color = enum(u4) {
 };
 
 pub const NDIRS: usize = 8;
-// Represents the directions on a chessboard, used for move generation and ray attacks.
+/// Represents the directions on a chessboard, used for move generation and ray attacks.
 pub const Direction = enum(i8) {
     NORTH = 8,
     NORTH_EAST = 9,
@@ -233,7 +233,7 @@ pub const Direction = enum(i8) {
 };
 
 pub const NPIECE_TYPES: usize = 6;
-// Represents the types of pieces, independent of color.
+/// Represents the types of pieces, independent of color.
 pub const PieceType = enum(u3) {
     Pawn,
     Knight,
@@ -256,9 +256,9 @@ pub const PieceType = enum(u3) {
     }
 };
 
-// ASCII representations of pieces.
+/// ASCII representations of pieces.
 pub const PIECE_STR = "PNBRQK~>pnbrqk.";
-// Unicode representations of pieces. The colors of pieces are actually switched, because in black terminal then the are of crrect color
+/// Unicode representations of pieces. The colors of pieces are actually switched, because in black terminal then the are of crrect color
 pub const unicodePIECE_STR = &[_][]const u8{
     // zig fmt: off
     "♟︎", "♞", "♝", "♜", "♛", "♚", "~", ">",
@@ -267,7 +267,7 @@ pub const unicodePIECE_STR = &[_][]const u8{
 };
 
 pub const NPIECES: usize = 15;
-// Represents a piece with its color and type.
+/// Represents a piece with its color and type.
 pub const Piece = enum(u4) {
     WHITE_PAWN,
     WHITE_KNIGHT,
@@ -302,9 +302,16 @@ pub const Piece = enum(u4) {
     pub inline fn toU4(self: Piece) u4 {
         return @as(u4, @intFromEnum(self));
     }
+
+    // Compact piece index for continuation history: white 0-5 → 0-5, black 8-13 → 6-11.
+    // Pieces 6/7 (unused gap) and 14 (NO_PIECE) must not be passed here.
+    pub inline fn compact_idx(self: Piece) usize {
+        const v = @intFromEnum(self);
+        return if (v < 8) v else v - 2;
+    }
 };
 
-// Represents a file (column) on the board.
+/// Represents a file (column) on the board.
 pub const File = enum(u3) {
     AFILE,
     BFILE,
@@ -320,7 +327,7 @@ pub const File = enum(u3) {
     }
 };
 
-// Represents a rank (row) on the board.
+/// Represents a rank (row) on the board.
 pub const Rank = enum(u3) {
     RANK1,
     RANK2,
@@ -345,7 +352,7 @@ pub const Rank = enum(u3) {
     }
 };
 
-// Flags that describe the type of a move (quiet, capture, castling, promotion, etc.).
+/// Flags that describe the type of a move (quiet, capture, castling, promotion, etc.).
 pub const MoveFlags = enum(u4) {
     QUIET = 0b0000, // 0
     DOUBLE_PUSH = 0b0001, // 1
@@ -405,13 +412,13 @@ const MoveParseError = error{
     IllegalMove,
 };
 
-// Represents a single chess move, packed into 16 bits (6 for 'from', 6 for 'to', 4 for 'flags').
+/// Represents a single chess move, packed into 16 bits (6 for 'from', 6 for 'to', 4 for 'flags').
 pub const Move = packed struct {
     from: u6,
     to: u6,
     flags: MoveFlags,
 
-    // Returns an empty or null move.
+    /// Returns an empty or null move.
     pub inline fn empty() Move {
         return Move{
             .from = 0,
@@ -420,7 +427,7 @@ pub const Move = packed struct {
         };
     }
 
-    // Creates a new move.
+    /// Creates a new move.
     pub fn new(from: Square, to: Square, flags: MoveFlags) Move {
         return Move{
             .from = from.toU6(),
@@ -429,7 +436,7 @@ pub const Move = packed struct {
         };
     }
 
-    // Checks if the move is a capture.
+    /// Checks if the move is a capture.
     pub inline fn is_capture(self: Move) bool {
         const flag: u4 = self.flags.toU4();
         //std.debug.print("flag = {}\n", .{flag}); 
@@ -438,44 +445,44 @@ pub const Move = packed struct {
         return if (is_not_capture) false else true;
     }
 
-    // Checks if the move is a promotion.
+    /// Checks if the move is a promotion.
     pub inline fn is_promotion(self: Move) bool {
         //return ( (self.flags.toU4() >= MoveFlags.PR_KNIGHT.toU4() and self.flags.toU4() <= MoveFlags.PR_QUEEN.toU4()) or (self.flags.toU4() >= MoveFlags.PC_KNIGHT.toU4() and self.flags.toU4() <= MoveFlags.PC_QUEEN.toU4()) );
         return (self.flags.promote_type() != PieceType.NoType);
     }
 
-    // Checks if the move is a promotion with capture.
+    /// Checks if the move is a promotion with capture.
     pub inline fn is_promotion_with_capture(self: Move) bool {
         return ( self.flags.toU4() >= MoveFlags.PC_KNIGHT.toU4() and self.flags.toU4() <= MoveFlags.PC_QUEEN.toU4() );
     }    
 
-    // Checks if the move is a quiet promotion (no capture).
+    /// Checks if the move is a quiet promotion (no capture).
     pub inline fn is_promotion_no_capture(self: Move) bool {
         return ( self.flags.toU4() >= MoveFlags.PR_KNIGHT.toU4() and self.flags.toU4() <= MoveFlags.PR_QUEEN.toU4() );
     } 
 
-    // Checks if the move is noisy (capture or promotion).
+    /// Checks if the move is noisy (capture or promotion).
     pub inline fn is_noisy(self: Move) bool {
         return (self.is_capture() or self.is_promotion());
         //return if (self.is_capture()) true else false;
     }
 
-    // Checks if the move is quiet (not tactical).
+    /// Checks if the move is quiet (not tactical).
     pub inline fn is_quiet(self: Move) bool {
         return if (self.is_noisy()) false else true;
     }
 
-    // Checks if two moves are equal.
+    /// Checks if two moves are equal.
     pub inline fn equal(self: Move, a: Move) bool {
         return std.meta.eql(self, a);
     }
 
-    // Checks if the move is an empty/null move.
+    /// Checks if the move is an empty/null move.
     pub inline fn is_empty(self: Move) bool {
         return self.equal(Move.empty());
     }
 
-    // Converts the move to its UCI string representation (e.g., "e2e4", "g1f3", "e7e8q").
+    /// Converts the move to its UCI string representation (e.g., "e2e4", "g1f3", "e7e8q").
     pub fn to_str(self: Move) [5]u8 {
         var result: [5]u8 = undefined;
         @memcpy(result[0..2], sq_to_coord[self.from]);
@@ -503,9 +510,13 @@ pub const Move = packed struct {
 
     // }
 
-    // Parses a UCI move string and finds the corresponding legal move in the position.
+    /// Parses a UCI move string and finds the corresponding legal move in the position.
     pub fn parse_move(move_str: []const u8, pos: *Position) !Move {
-        if (move_str.len < 4) return error.InvalidMove;
+        if (move_str.len != 4 and move_str.len != 5) return error.InvalidMove;
+        if (move_str[0] < 'a' or move_str[0] > 'h' or
+            move_str[2] < 'a' or move_str[2] > 'h' or
+            move_str[1] < '1' or move_str[1] > '8' or
+            move_str[3] < '1' or move_str[3] > '8') return error.InvalidMove;
         const from = Square.from_str(move_str[0..2]).toU6();
         const to = Square.from_str(move_str[2..4]).toU6();
 
@@ -548,13 +559,14 @@ pub const Move = packed struct {
             const move = list.moves[i];
             if (move.from == adj_from and move.to == adj_to and (require_flag == null or move.flags == require_flag.?)) {
                 if (move.is_promotion()) {
-                    if (PROM_TYPESTR[move.flags.toU4()][0] != move_str[4])
+                    if (move_str.len != 5 or PROM_TYPESTR[move.flags.toU4()][0] != move_str[4])
                         continue;
-                }
+                } else if (move_str.len != 4) continue;
                 return move;
             }
         }
         // Fallback: compare UCI strings of legals against input (handles any internal encoding quirks)
+        // TODO: Solve this issue
         for (0..list.count) |i| {
             const m = list.moves[i];
             const u = m.to_str();
@@ -566,7 +578,7 @@ pub const Move = packed struct {
         return MoveParseError.IllegalMove;
     }
 
-    // Parses an algebraic move string (e.g., "Nxe5", "O-O") by converting it to UCI and then finding the move.
+    /// Parses an algebraic move string (e.g., "Nxe5", "O-O") by converting it to UCI and then finding the move.
     pub fn parse_alg_move(move_str: []const u8, pos: *Position) !Move {
         const uci_move = try algebraic_to_uci(move_str, pos);
         defer std.testing.allocator.free(uci_move);  
@@ -574,7 +586,7 @@ pub const Move = packed struct {
         return move;     
     }
 
-    // Converts an algebraic move string to its UCI representation.
+    /// Converts an algebraic move string to its UCI representation.
     fn algebraic_to_uci(move_str: []const u8, curr_pos: *Position) ![]const u8 {
         // Buffer for UCI string (max 5 chars: e.g., "e7e8q")
         var uci_buf: [5]u8 = undefined;
@@ -669,6 +681,8 @@ pub const Move = packed struct {
         const dest_rank = dest_square[1] - '1';
         const dest_idx = dest_rank * 8 + dest_file;
 
+        // Debug: Print legal moves
+        // TODO: eventually remove so that code will be faster, currently it is here for debug purposes
         var move_list: MoveList = .{};
         if (curr_pos.side_to_play == Color.White) {
             curr_pos.generate_legals(Color.White, &move_list);
@@ -729,7 +743,7 @@ pub const Move = packed struct {
     }
 
 
-    // Prints the move in a human-readable format for debugging.
+    /// Prints the move in a human-readable format for debugging.
     pub fn print(self: Move) void {
         std.debug.print("{s}{s}{s}", .{
             sq_to_coord[self.from],
@@ -744,7 +758,7 @@ pub const Move = packed struct {
 
 };
 
-// Helper function to generate moves from a bitboard of target squares and add them to a list.
+/// Helper function to generate moves from a bitboard of target squares and add them to a list.
 pub inline fn make_list(sq_from: Square, to: u64, comptime flag: MoveFlags, move_list: *MoveList) void {
     var b = to;
     while (b != 0) {
@@ -752,7 +766,7 @@ pub inline fn make_list(sq_from: Square, to: u64, comptime flag: MoveFlags, move
     }
 }
 
-// Bit flags representing castling rights.
+/// Bit flags representing castling rights.
 pub const Castling = enum(u4) {
     WK = 1,
     WQ = 2,
@@ -765,8 +779,8 @@ pub const Castling = enum(u4) {
     }       
 };
 
-// --- This code is legacy code for castling from before the support for FRC and DFRC was implemented
-// Bitmasks for standard castling related squares.
+/// --- This code is legacy code for castling from before the support for FRC and DFRC was implemented
+/// Bitmasks for standard castling related squares.
 pub const WHITE_OO_MASK: u64 = 0x90;
 pub const WHITE_OOO_MASK: u64 = 0x11;
 
@@ -781,48 +795,47 @@ pub const BLACK_OOO_BLOCKERS_AND_ATTACKERS_MASK: u64 = 0xe00000000000000;
 
 pub const ALL_CASTLING_MASK: u64 = 0x9100000000000091;
 
-// Returns the bitmask for kingside castling for a given color.
+/// Returns the bitmask for kingside castling for a given color.
 pub inline fn oo_mask(comptime c: Color) u64 {
     return if (c == Color.White) WHITE_OO_MASK else BLACK_OO_MASK;
 }
 
-// Returns the bitmask for queenside castling for a given color.
+/// Returns the bitmask for queenside castling for a given color.
 pub inline fn ooo_mask(comptime c: Color) u64 {
     return if (c == Color.White) WHITE_OOO_MASK else BLACK_OOO_MASK;
 }
-// --- 
+/// --- 
 
-// Returns the bitmask for squares that must be empty for kingside castling.
+/// Returns the bitmask for squares that must be empty for kingside castling.
 pub inline fn oo_blockers_mask(comptime c: Color) u64 {
     return if (c == Color.White) WHITE_OO_BLOCKERS_AND_ATTACKERS_MASK else BLACK_OO_BLOCKERS_AND_ATTACKERS_MASK;
 }
 
-// Returns the bitmask for squares that must be empty for queenside castling.
+/// Returns the bitmask for squares that must be empty for queenside castling.
 pub inline fn ooo_blockers_mask(comptime c: Color) u64 {
     return if (c == Color.White) WHITE_OOO_BLOCKERS_AND_ATTACKERS_MASK else BLACK_OOO_BLOCKERS_AND_ATTACKERS_MASK;
 }
 
-// Returns a bitmask for a square that can be attacked during queenside castling without invalidating it.
+/// Returns a bitmask for a square that can be attacked during queenside castling without invalidating it.
 pub inline fn ignore_ooo_danger(comptime c: Color) u64 {
     return if (c == Color.White) 0x2 else 0x200000000000000;
 }
 
 // pub const UndoInfo = packed struct {
-// Stores information needed to undo a move. An instance is created for each move made.
+/// Stores information needed to undo a move. An instance is created for each move made.
 pub const UndoInfo = struct {
-    // Bitmask of squares involved in castling rights before the move.
+    /// Bitmask of squares involved in castling rights before the move.
     entry: u64,
     move: Move,
     captured: Piece,
     epsq: Square,
     fifty: u16,
     castling: u4,
-    hash_key: u64,
     accumulator: nnue.Accumulator,
     attacked_by: [2]u64,
     attacked_valid: [2]bool,
 
-    // Creates a new, empty UndoInfo for the start of a game.
+    /// Creates a new, empty UndoInfo for the start of a game.
     pub fn new() UndoInfo {
         return UndoInfo{
             .entry = 0,
@@ -831,27 +844,28 @@ pub const UndoInfo = struct {
             .epsq = Square.NO_SQUARE,
             .fifty = 0,
             .castling = 0,
-            .hash_key = 0,
             .accumulator = nnue.Accumulator{.computed_accumulation = false, .computed_score = false,},
             .attacked_by = .{ 0, 0 },
             .attacked_valid = .{ false, false },
         };
     }
 
-    // Creates a copy of the previous UndoInfo, incrementing the fifty-move counter.
+    /// Creates a copy of the previous UndoInfo, incrementing the fifty-move counter.
     pub fn copy(prev: UndoInfo) UndoInfo {
-        return UndoInfo{
-            .entry = prev.entry,
-            .move = Move.empty(),
-            .captured = Piece.NO_PIECE,
-            .epsq = Square.NO_SQUARE,
-            .fifty = prev.fifty + 1,
-            .castling = prev.castling,
-            .hash_key = prev.hash_key,
-            .accumulator = nnue.Accumulator{.computed_accumulation = false, .computed_score = false,},
-            .attacked_by = .{ 0, 0 },
-            .attacked_valid = .{ false, false },
-        };
+        // Set only fields with known values; accumulation/eval are undefined since
+        // incremental_update() writes them before they are ever read.
+        var r: UndoInfo = undefined;
+        r.entry = prev.entry;
+        r.move = Move.empty();
+        r.captured = Piece.NO_PIECE;
+        r.epsq = Square.NO_SQUARE;
+        r.fifty = prev.fifty + 1;
+        r.castling = prev.castling;
+        r.accumulator.computed_accumulation = false;
+        r.accumulator.computed_score = false;
+        r.attacked_by = .{ 0, 0 };
+        r.attacked_valid = .{ false, false };
+        return r;
     }
 };
 
@@ -872,11 +886,11 @@ pub const PawnHashEntry = struct {
     black_passers: u64 = 0,
 };
 
-// The main struct representing the state of a chess position.
+/// The main struct representing the state of a chess position.
 pub const Position = struct {
-    // Bitboards for each piece type and color.
+    /// Bitboards for each piece type and color.
     piece_bb: [NPIECES]u64 = undefined,
-    // An array representing the board, mapping each square to the piece on it.
+    /// An array representing the board, mapping each square to the piece on it.
     board: [64]Piece = undefined,
     side_to_play: Color = undefined,
     game_ply: u16 = undefined,
@@ -887,13 +901,15 @@ pub const Position = struct {
     major_hash: u64 = undefined, // for correction history
     minor_hash: u64 = undefined, // for correction history
 
-    // A stack of `UndoInfo` structs to allow for unmaking moves.
+    /// A stack of `UndoInfo` structs to allow for unmaking moves.
     history: [2048]UndoInfo = undefined,
+    /// Position hash at each game_ply, kept as a dedicated flat array (rather
+    /// than a field inside `history`'s much larger UndoInfo entries) so
+    /// is_repetition()/upcoming_repetition() can SIMD-scan a contiguous
+    /// range instead of striding through UndoInfo.
+    hash_flat: [2048]u64 = undefined,
 
     pawn_entry: PawnHashEntry = PawnHashEntry{},
-    pawn_entry_valid: bool = false,
-    pawn_entry_stack: [2048]PawnHashEntry = undefined,
-    pawn_entry_valid_stack: [2048]bool = undefined,
 
     eval: Evaluation = undefined,
     delta: nnue.DeltaPieces = nnue.DeltaPieces{},
@@ -914,13 +930,15 @@ pub const Position = struct {
 
     // Last FEN parse diagnostic message (if any)
     // This is for debuging purposes
+    // TODO: you can remove it for release version, but do proper testing
     fen_error: [128]u8 = undefined,
     fen_error_len: usize = 0,
 
     // Fullmove number from input FEN (defaults to 1)
-     fullmove_number: u32 = 1,
+    // TODO: revert to previous way you did it, I do not really like it this way
+    fullmove_number: u32 = 1,
 
-    // Creates a new, empty position.
+    /// Creates a new, empty position.
     pub fn new() Position {
         var pos = Position{};
 
@@ -935,9 +953,6 @@ pub const Position = struct {
         pos.minor_hash = 0;
         pos.history[0] = UndoInfo.new();
         pos.pawn_entry = PawnHashEntry{};
-        pos.pawn_entry_valid = false;
-        pos.pawn_entry_stack[0] = pos.pawn_entry;
-        pos.pawn_entry_valid_stack[0] = pos.pawn_entry_valid;
         pos.eval.eval_mg = 0;
         pos.eval.eval_eg = 0;
         pos.eval.phase = @splat(0);
@@ -957,7 +972,7 @@ pub const Position = struct {
         return pos;
     }
 
-    // Creates a deep copy of a position.
+    /// Creates a deep copy of a position.
     pub fn copy(from: Position) Position {
         return Position{
             .piece_bb = from.piece_bb,
@@ -970,10 +985,8 @@ pub const Position = struct {
             .major_hash = from.major_hash,
             .minor_hash = from.minor_hash,
             .history = from.history,
+            .hash_flat = from.hash_flat,
             .pawn_entry = from.pawn_entry,
-            .pawn_entry_valid = from.pawn_entry_valid,
-            .pawn_entry_stack = from.pawn_entry_stack,
-            .pawn_entry_valid_stack = from.pawn_entry_valid_stack,
             .eval = from.eval,
             .delta = nnue.DeltaPieces{},
             .castle_king_start = from.castle_king_start,
@@ -986,8 +999,8 @@ pub const Position = struct {
         };
     }
 
-    // A context struct that pre-computes various bitboards and values needed for move generation.
-    // This avoids redundant calculations within the move generation functions.
+    /// A context struct that pre-computes various bitboards and values needed for move generation.
+    /// This avoids redundant calculations within the move generation functions.
     pub const MoveGenContext = struct {
         us_bb: u64,
         them_bb: u64,
@@ -1005,7 +1018,7 @@ pub const Position = struct {
         check_count: u7 = 0,
     };
 
-    // Computes and returns a `MoveGenContext` for the current position and side to move.
+    /// Computes and returns a `MoveGenContext` for the current position and side to move.
     pub fn computeMoveGenContext(self: *Position, comptime Us: Color) MoveGenContext {
         const Them = Us.change_side();
 
@@ -1026,8 +1039,6 @@ pub const Position = struct {
 
         var b1: u64 = 0;
 
-        // Reuse the cached full enemy attack map, then patch in only the king-xray
-        // slider attacks that differ when our king is removed from occupancy.
         var danger: u64 = self.attacked_squares(Them);
         var checkers: u64 = 0;
         var pinned: u64 = 0;
@@ -1089,11 +1100,10 @@ pub const Position = struct {
     }
 
     inline fn invalidate_pawn_entry(self: *Position) void {
-        self.pawn_entry_valid = false;
-        self.pawn_entry_valid_stack[self.game_ply] = false;
+        self.pawn_entry.key = 0; // key mismatch forces recomputation in HCE mode
     }
 
-    // Adds a piece to the board and updates all relevant state (bitboards, hashes, evaluation).
+    /// Adds a piece to the board and updates all relevant state (bitboards, hashes, evaluation).
     pub inline fn add_piece_to_board(self: *Position, pc: Piece, s_idx: u6) void {
         const pc_idx = pc.toU4();
 
@@ -1111,6 +1121,12 @@ pub const Position = struct {
         } else if (pc.type_of() == PieceType.Bishop or pc.type_of() == PieceType.Knight) {
             self.minor_hash ^= zobrist.zobrist_table[pc_idx][s_idx];
         }
+        // TODO: this could probably be erase, think about why you added this code in the past (related to correction history)
+        // if (pc.type_of() == PieceType.King) {
+        //     self.pawn_hash ^= zobrist.zobrist_table[pc_idx][s_idx];
+        //     self.major_hash ^= zobrist.zobrist_table[pc_idx][s_idx];
+        //     self.minor_hash ^= zobrist.zobrist_table[pc_idx][s_idx];
+        // }
 
         self.eval.put_piece(pc, s_idx);
 
@@ -1119,7 +1135,7 @@ pub const Position = struct {
         }
     } 
 
-    // A variant of `add_piece_to_board` used during FEN parsing, with slightly different evaluation updates.
+    /// A variant of `add_piece_to_board` used during FEN parsing, with slightly different evaluation updates.
     pub inline fn put_piece(self: *Position, pc: Piece, s_idx: u6) void {
         const pc_idx = pc.toU4();
 
@@ -1137,6 +1153,12 @@ pub const Position = struct {
         } else if (pc.type_of() == PieceType.Bishop or pc.type_of() == PieceType.Knight) {
             self.minor_hash ^= zobrist.zobrist_table[pc_idx][s_idx];
         }
+        // TODO: this could probably be erase, think about why you added this code in the past (related to correction history)
+        // if (pc.type_of() == PieceType.King) {
+        //     self.pawn_hash ^= zobrist.zobrist_table[pc_idx][s_idx];
+        //     self.major_hash ^= zobrist.zobrist_table[pc_idx][s_idx];
+        //     self.minor_hash ^= zobrist.zobrist_table[pc_idx][s_idx];
+        // }
 
         if (nnue.engine_using_nnue) {        
             self.eval.put_piece_update_phase(pc);
@@ -1150,7 +1172,7 @@ pub const Position = struct {
         }
     }
 
-    // Removes a piece from the board and updates all relevant state.
+    /// Removes a piece from the board and updates all relevant state.
     pub inline fn remove_piece(self: *Position, s_idx: u6) void {
         const pc = self.board[s_idx];
         const pc_idx = pc.toU4();
@@ -1169,6 +1191,12 @@ pub const Position = struct {
         } else if (pc.type_of() == PieceType.Bishop or pc.type_of() == PieceType.Knight) {
             self.minor_hash ^= zobrist.zobrist_table[pc_idx][s_idx];
         }
+        // TODO: this could probably be erase, think about why you added this code in the past (related to correction history)
+        // if (pc.type_of() == PieceType.King) {
+        //     self.pawn_hash ^= zobrist.zobrist_table[pc_idx][s_idx];
+        //     self.major_hash ^= zobrist.zobrist_table[pc_idx][s_idx];
+        //     self.minor_hash ^= zobrist.zobrist_table[pc_idx][s_idx];
+        // }
 
         if (nnue.engine_using_nnue) {        
             self.eval.remove_piece_update_phase(pc);
@@ -1182,7 +1210,7 @@ pub const Position = struct {
         }
     }
 
-    // Moves a piece from one square to another, handling a capture. Updates all relevant state.
+    /// Moves a piece from one square to another, handling a capture. Updates all relevant state.
     pub inline fn move_piece(self: *Position, from: u6, to: u6) void {
         
         var from_pc = self.board[from];
@@ -1214,6 +1242,13 @@ pub const Position = struct {
             self.minor_hash ^= zobrist.zobrist_table[to_idx][to];
         }  
 
+        // TODO: this could probably be erase, think about why you added this code in the past (related to correction history)
+        // if (from_pc.type_of() == PieceType.King) {
+        //     self.pawn_hash ^= zobrist.zobrist_table[from_idx][from] ^ zobrist.zobrist_table[from_idx][to] ^ zobrist.zobrist_table[to_idx][to];
+        //     self.major_hash ^= zobrist.zobrist_table[from_idx][from] ^ zobrist.zobrist_table[from_idx][to] ^ zobrist.zobrist_table[to_idx][to];
+        //     self.minor_hash ^= zobrist.zobrist_table[from_idx][from] ^ zobrist.zobrist_table[from_idx][to] ^ zobrist.zobrist_table[to_idx][to];
+        // }      
+
         const mask = SQUARE_BB[from] | SQUARE_BB[to];
         self.piece_bb[from_idx] ^= mask;
         self.piece_bb[to_idx] &= ~mask;
@@ -1232,7 +1267,7 @@ pub const Position = struct {
         }
     }
 
-    // Moves a piece from one square to another for a quiet move (no capture). Updates all relevant state.
+    /// Moves a piece from one square to another for a quiet move (no capture). Updates all relevant state.
     pub inline fn move_piece_quiet(self: *Position, from: u6, to: u6) void {
         var from_pc = self.board[from];
         const from_idx = from_pc.toU4();
@@ -1249,6 +1284,12 @@ pub const Position = struct {
         } else if (from_pc.type_of() == PieceType.Bishop or from_pc.type_of() == PieceType.Knight) {
             self.minor_hash ^= zobrist.zobrist_table[from_idx][from] ^ zobrist.zobrist_table[from_idx][to];
         } 
+        // TODO: this could probably be erase, think about why you added this code in the past (related to correction history)
+        // if (from_pc.type_of() == PieceType.King) {
+        //     self.pawn_hash ^= zobrist.zobrist_table[from_idx][from] ^ zobrist.zobrist_table[from_idx][to];
+        //     self.major_hash ^= zobrist.zobrist_table[from_idx][from] ^ zobrist.zobrist_table[from_idx][to];
+        //     self.minor_hash ^= zobrist.zobrist_table[from_idx][from] ^ zobrist.zobrist_table[from_idx][to];
+        // }
 
         self.piece_bb[from_idx] ^= (SQUARE_BB[from] | SQUARE_BB[to]);
         self.board[to] = self.board[from];
@@ -1267,7 +1308,7 @@ pub const Position = struct {
 
     }
 
-    // Handles a promotion with a capture.
+    /// Handles a promotion with a capture.
     pub inline fn move_promote_capture(self: *Position, from: u6, to: u6, prom_pc: Piece) void {
 
         const captured = self.board[to];
@@ -1288,45 +1329,45 @@ pub const Position = struct {
 
     } 
 
-    // Returns the bitboard for a specific piece (e.g., white knights).
+    /// Returns the bitboard for a specific piece (e.g., white knights).
     pub inline fn bitboard_of_pc(self: *Position, pc: Piece) u64 {
         return self.piece_bb[pc.toU4()];
     }
 
-    // Returns the bitboard for a specific piece type and color.
+    /// Returns the bitboard for a specific piece type and color.
     pub inline fn bitboard_of_pt(self: *Position, comptime c: Color, comptime pt: PieceType) u64 {
         return self.piece_bb[Piece.new(c, pt).toU4()];
     }
 
-    // Returns the bitboard of all bishops and queens of a given color.
+    /// Returns the bitboard of all bishops and queens of a given color.
     pub inline fn diagonal_sliders(self: *Position, comptime C: Color) u64 {
         return if (C == Color.White) self.piece_bb[Piece.WHITE_BISHOP.toU4()] | self.piece_bb[Piece.WHITE_QUEEN.toU4()] else
         self.piece_bb[Piece.BLACK_BISHOP.toU4()] | self.piece_bb[Piece.BLACK_QUEEN.toU4()];    
     }
 
-    // Returns the bitboard of all rooks and queens of a given color.
+    /// Returns the bitboard of all rooks and queens of a given color.
     pub inline fn orthogonal_sliders(self: *Position, comptime C: Color) u64 {
         return if (C == Color.White) self.piece_bb[Piece.WHITE_ROOK.toU4()] | self.piece_bb[Piece.WHITE_QUEEN.toU4()] else
         self.piece_bb[Piece.BLACK_ROOK.toU4()] | self.piece_bb[Piece.BLACK_QUEEN.toU4()];    
     }   
 
-    // Returns a bitboard containing all the pieces of a given color.
+    /// Returns a bitboard containing all the pieces of a given color.
     pub inline fn all_pieces(self: *Position, comptime C: Color) u64 {
         return if (C == Color.White) self.piece_bb[Piece.WHITE_PAWN.toU4()] | self.piece_bb[Piece.WHITE_KNIGHT.toU4()] | self.piece_bb[Piece.WHITE_BISHOP.toU4()] | self.piece_bb[Piece.WHITE_ROOK.toU4()] | self.piece_bb[Piece.WHITE_QUEEN.toU4()] | self.piece_bb[Piece.WHITE_KING.toU4()] else
         self.piece_bb[Piece.BLACK_PAWN.toU4()] | self.piece_bb[Piece.BLACK_KNIGHT.toU4()] | self.piece_bb[Piece.BLACK_BISHOP.toU4()] | self.piece_bb[Piece.BLACK_ROOK.toU4()] | self.piece_bb[Piece.BLACK_QUEEN.toU4()] | self.piece_bb[Piece.BLACK_KING.toU4()];    
     }  
 
-    // Returns a bitboard of all white pieces.
+    /// Returns a bitboard of all white pieces.
     pub inline fn all_white_pieces(self: *Position) u64 {
         return self.piece_bb[Piece.WHITE_PAWN.toU4()] | self.piece_bb[Piece.WHITE_KNIGHT.toU4()] | self.piece_bb[Piece.WHITE_BISHOP.toU4()] | self.piece_bb[Piece.WHITE_ROOK.toU4()] | self.piece_bb[Piece.WHITE_QUEEN.toU4()] | self.piece_bb[Piece.WHITE_KING.toU4()];    
     } 
 
-    // Returns a bitboard of all black pieces.
+    /// Returns a bitboard of all black pieces.
     pub inline fn all_black_pieces(self: *Position) u64 {
         return self.piece_bb[Piece.BLACK_PAWN.toU4()] | self.piece_bb[Piece.BLACK_KNIGHT.toU4()] | self.piece_bb[Piece.BLACK_BISHOP.toU4()] | self.piece_bb[Piece.BLACK_ROOK.toU4()] | self.piece_bb[Piece.BLACK_QUEEN.toU4()] | self.piece_bb[Piece.BLACK_KING.toU4()];    
     }        
 
-    // Returns a bitboard of all pieces of a given color that attack a specific square.
+    /// Returns a bitboard of all pieces of a given color that attack a specific square.
     pub inline fn attackers_from(self: *Position, s: u6, occ: u64, comptime C: Color) u64 {
         return if (C == Color.White) 
         (attacks.pawn_attacks_from_square(s, Color.Black) & self.piece_bb[Piece.WHITE_PAWN.toU4()]) | 
@@ -1340,21 +1381,19 @@ pub const Position = struct {
         (attacks.piece_attacks(s, occ, PieceType.Rook) & (self.piece_bb[Piece.BLACK_ROOK.toU4()] | self.piece_bb[Piece.BLACK_QUEEN.toU4()]));        
     } 
 
-    // Returns a bitboard of all pieces from both sides that attack a specific square.
+    /// Returns a bitboard of all pieces from both sides that attack a specific square.
     pub inline fn all_attackers(self: *Position, s: u6, occ: u64) u64 {
-        //return self.attackers_from(s, occ, Color.White) | self.attackers_from(s, occ, Color.Black);
-        //return self.attackers_plus_king_from(s, occ, Color.White) | self.attackers_plus_king_from(s, occ, Color.Black);
-        return         
-        (attacks.pawn_attacks_from_square(s, Color.Black) & self.piece_bb[Piece.WHITE_PAWN.toU4()]) | 
-        (attacks.piece_attacks(s, occ, PieceType.Knight) & self.piece_bb[Piece.WHITE_KNIGHT.toU4()]) | 
-        (attacks.piece_attacks(s, occ, PieceType.Bishop) & (self.piece_bb[Piece.WHITE_BISHOP.toU4()] | self.piece_bb[Piece.WHITE_QUEEN.toU4()])) | 
+        return
+        (attacks.pawn_attacks_from_square(s, Color.Black) & self.piece_bb[Piece.WHITE_PAWN.toU4()]) |
+        (attacks.piece_attacks(s, occ, PieceType.Knight) & self.piece_bb[Piece.WHITE_KNIGHT.toU4()]) |
+        (attacks.piece_attacks(s, occ, PieceType.Bishop) & (self.piece_bb[Piece.WHITE_BISHOP.toU4()] | self.piece_bb[Piece.WHITE_QUEEN.toU4()])) |
         (attacks.piece_attacks(s, occ, PieceType.Rook) & (self.piece_bb[Piece.WHITE_ROOK.toU4()] | self.piece_bb[Piece.WHITE_QUEEN.toU4()])) |
         (attacks.piece_attacks(s, occ, PieceType.King) & self.piece_bb[Piece.WHITE_KING.toU4()]) |
-        (attacks.pawn_attacks_from_square(s, Color.White) & self.piece_bb[Piece.BLACK_PAWN.toU4()]) | 
-        (attacks.piece_attacks(s, occ, PieceType.Knight) & self.piece_bb[Piece.BLACK_KNIGHT.toU4()]) | 
-        (attacks.piece_attacks(s, occ, PieceType.Bishop) & (self.piece_bb[Piece.BLACK_BISHOP.toU4()] | self.piece_bb[Piece.BLACK_QUEEN.toU4()])) | 
+        (attacks.pawn_attacks_from_square(s, Color.White) & self.piece_bb[Piece.BLACK_PAWN.toU4()]) |
+        (attacks.piece_attacks(s, occ, PieceType.Knight) & self.piece_bb[Piece.BLACK_KNIGHT.toU4()]) |
+        (attacks.piece_attacks(s, occ, PieceType.Bishop) & (self.piece_bb[Piece.BLACK_BISHOP.toU4()] | self.piece_bb[Piece.BLACK_QUEEN.toU4()])) |
         (attacks.piece_attacks(s, occ, PieceType.Rook) & (self.piece_bb[Piece.BLACK_ROOK.toU4()] | self.piece_bb[Piece.BLACK_QUEEN.toU4()])) |
-        (attacks.piece_attacks(s, occ, PieceType.King) & self.piece_bb[Piece.BLACK_KING.toU4()]);  
+        (attacks.piece_attacks(s, occ, PieceType.King) & self.piece_bb[Piece.BLACK_KING.toU4()]);
     }
 
     pub inline fn attacked_squares(self: *Position, comptime C: Color) u64 {
@@ -1365,10 +1404,7 @@ pub const Position = struct {
         }
 
         const occ = self.all_pieces(Color.White) | self.all_pieces(Color.Black);
-        var danger = if (self.pawn_entry_valid)
-            if (C == Color.White) self.pawn_entry.white_pawn_attacks else self.pawn_entry.black_pawn_attacks
-        else
-            attacks.pawn_attacks_from_bitboard(self.bitboard_of_pt(C, PieceType.Pawn), C);
+        var danger = attacks.pawn_attacks_from_bitboard(self.bitboard_of_pt(C, PieceType.Pawn), C);
 
         const king_bb = self.bitboard_of_pt(C, PieceType.King);
         if (king_bb != 0) {
@@ -1395,14 +1431,16 @@ pub const Position = struct {
         return danger;
     }
 
-    // Checks if the king of the given color is in check.
+    /// Checks if the king of the given color is in check.
     pub inline fn in_check(self: *Position, comptime C: Color) bool {
         const oC = if (C == Color.White) Color.Black else Color.White;
         const square = Square.fromU6(bb.get_ls1b_index(self.piece_bb[Piece.new(C, PieceType.King).toU4()]));
         return (self.attackers_from(square.toU6(), (self.all_pieces(Color.White) | self.all_pieces(Color.Black)), oC) != 0);
     }
 
-    // Checks if the current position is a three-fold repetition.
+    const REP_SCAN_WIDTH = 4;
+
+    /// Checks if the current position is a three-fold repetition.
     pub inline fn is_repetition(self: *Position) bool {
         // repeatition test: position fen r5k1/pbN2rp1/4Q1Np/2pn1pB1/8/P7/1PP2PPP/6K1 b - - 0 25 moves d5c7 g6e7 g8f8 e7g6 f8g8 g6e7 g8f8 e7g6 f8g8
 
@@ -1412,25 +1450,42 @@ pub const Position = struct {
             return false;
         }
 
-        var index = @as(isize, self.game_ply) - 2;
-        const min_index = @as(isize, self.game_ply) - @as(isize, fifty);
-        var count: u2 = 0;
+        const end: isize = @as(isize, self.game_ply) - 2;
+        const start: isize = @max(0, @as(isize, self.game_ply) - @as(isize, fifty));
 
-        while (index >= min_index and index >= 0) {
-            if (self.hash == self.history[@as(usize,@intCast(index))].hash_key) {
+        if (end < start) {
+            return false;
+        }
+
+        var count: u32 = 0;
+        const target: @Vector(REP_SCAN_WIDTH, u64) = @splat(self.hash);
+        var i: usize = @intCast(start);
+        const end_u: usize = @intCast(end);
+
+        while (i + REP_SCAN_WIDTH <= end_u + 1) : (i += REP_SCAN_WIDTH) {
+            var chunk: @Vector(REP_SCAN_WIDTH, u64) = undefined;
+            inline for (0..REP_SCAN_WIDTH) |k| chunk[k] = self.hash_flat[i + k];
+            const eq = chunk == target;
+            const bits: std.meta.Int(.unsigned, REP_SCAN_WIDTH) = @bitCast(eq);
+            count += @popCount(bits);
+            if (count >= 2) {
+                return true;
+            }
+        }
+        while (i <= end_u) : (i += 1) {
+            if (self.hash_flat[i] == self.hash) {
                 count += 1;
                 if (count >= 2) {
                     return true;
                 }
-            }  
-            index -= 2;    
+            }
         }
 
         return false;
 
     }
 
-    // Checks if the current position has occurred at least once before in the game history.
+    /// Checks if the current position has occurred at least once before in the game history.
     pub inline fn upcoming_repetition(self: *Position) bool {
         // repeatition test: position fen r5k1/pbN2rp1/4Q1Np/2pn1pB1/8/P7/1PP2PPP/6K1 b - - 0 25 moves d5c7 g6e7 g8f8 e7g6 f8g8 g6e7 g8f8 e7g6 f8g8
 
@@ -1440,21 +1495,35 @@ pub const Position = struct {
             return false;
         }
 
-        var index = @as(isize, self.game_ply) - 2;
-        const min_index = @as(isize, self.game_ply) - @as(isize, fifty);
+        const end: isize = @as(isize, self.game_ply) - 2;
+        const start: isize = @max(0, @as(isize, self.game_ply) - @as(isize, fifty));
 
-        while (index >= min_index and index >= 0) {
-            if (self.hash == self.history[@as(usize,@intCast(index))].hash_key) {
-                    return true;
-                }
-            index -= 2;    
+        if (end < start) {
+            return false;
+        }
+
+        const target: @Vector(REP_SCAN_WIDTH, u64) = @splat(self.hash);
+        var i: usize = @intCast(start);
+        const end_u: usize = @intCast(end);
+
+        while (i + REP_SCAN_WIDTH <= end_u + 1) : (i += REP_SCAN_WIDTH) {
+            var chunk: @Vector(REP_SCAN_WIDTH, u64) = undefined;
+            inline for (0..REP_SCAN_WIDTH) |k| chunk[k] = self.hash_flat[i + k];
+            if (@reduce(.Or, chunk == target)) {
+                return true;
+            }
+        }
+        while (i <= end_u) : (i += 1) {
+            if (self.hash_flat[i] == self.hash) {
+                return true;
+            }
         }
 
         return false;
 
-    }    
+    }
 
-    // Checks if the fifty-move rule can be claimed.
+    /// Checks if the fifty-move rule can be claimed.
     pub inline fn is_fifty(self: *Position) bool {
         if (self.history[self.game_ply].fifty >= 100) {
             return true;
@@ -1462,19 +1531,19 @@ pub const Position = struct {
         return false;
     }
 
-    // Counts the number of pawns on the board.
+    /// Counts the number of pawns on the board.
     pub inline fn pawns_count(self: *Position) u7 {
         const pawns = self.piece_bb[Piece.WHITE_PAWN.toU4()] | self.piece_bb[Piece.BLACK_PAWN.toU4()];
         return bb.pop_count(pawns);
     }
 
-    // Counts the number of a specific piece on the board.
+    /// Counts the number of a specific piece on the board.
     pub inline fn piece_count(self: *Position, pc: Piece) u7 {
         const pieces = self.piece_bb[pc.toU4()];
         return bb.pop_count(pieces);
     }
 
-    // Checks for insufficient material to determine if the game is a draw.
+    /// Checks for insufficient material to determine if the game is a draw.
     pub inline fn is_insufficient_material(self: *Position) bool {
         // If there are any pawns or major pieces (rooks, queens), it's not insufficient material.
         if ((self.piece_bb[Piece.WHITE_PAWN.toU4()] | self.piece_bb[Piece.BLACK_PAWN.toU4()] |
@@ -1531,7 +1600,7 @@ pub const Position = struct {
         return false;
     }
 
-    // Checks if the game is a draw due to fifty-move rule, insufficient material, or repetition.
+    /// Checks if the game is a draw due to fifty-move rule, insufficient material, or repetition.
     pub inline fn is_draw(self: *Position) bool {
 
         if (self.is_fifty() or self.is_insufficient_material() or self.is_repetition()) {
@@ -1542,7 +1611,7 @@ pub const Position = struct {
 
     }
 
-    // Makes a move on the board, updating the position state.
+    /// Makes a move on the board, updating the position state.
     pub fn play(self: *Position, m: Move, comptime C: Color) void {
 
         self.side_to_play = self.side_to_play.change_side();
@@ -1552,15 +1621,10 @@ pub const Position = struct {
         const curr_hist = &self.history[self.game_ply];
         curr_hist.* = UndoInfo.copy(prev_hist.*);
         curr_hist.move = m;
-        self.pawn_entry_stack[self.game_ply] = self.pawn_entry;
-        self.pawn_entry_valid_stack[self.game_ply] = self.pawn_entry_valid;
-
         const update_entry = SQUARE_BB[m.to] | SQUARE_BB[m.from];
         curr_hist.entry |= update_entry;
 
         self.delta.reset();
-        curr_hist.accumulator.computed_accumulation = false;
-        curr_hist.accumulator.computed_score = false;
 
         if (curr_hist.castling > 0) {
             var new_rights: u4 = curr_hist.castling;
@@ -1610,6 +1674,7 @@ pub const Position = struct {
                 const rd: u6 = if (C == .White) Square.f1.toU6() else Square.f8.toU6();
                 if (rs == kd) {
                     // Rook occupies king destination: remove rook, move king, then place rook at rd
+                    // TODO: the old way was to use move_piece_quiet function for rook, revert back to old ways
                     const rook_pc = self.board[rs];
                     self.remove_piece(rs);
                     if (m.from != kd) self.move_piece_quiet(m.from, kd);
@@ -1644,6 +1709,7 @@ pub const Position = struct {
                 const rs: u6 = self.castle_rook_q_start[ci].toU6();
                 const rd: u6 = if (C == .White) Square.d1.toU6() else Square.d8.toU6();
                 if (rs == kd) {
+                    // TODO: the old way was to use move_piece_quiet function for rook, revert back to old ways
                     const rook_pc = self.board[rs];
                     self.remove_piece(rs);
                     if (m.from != kd) self.move_piece_quiet(m.from, kd);
@@ -1757,12 +1823,12 @@ pub const Position = struct {
             else => {},
         }
 
-        curr_hist.hash_key = self.hash;
+        self.hash_flat[self.game_ply] = self.hash;
 
 
     }
 
-    // Makes a null move (passes the turn to the other side).
+    /// Makes a null move (passes the turn to the other side).
     pub fn play_null_move(self: *Position) void {
         
         self.side_to_play = self.side_to_play.change_side();
@@ -1778,15 +1844,13 @@ pub const Position = struct {
             self.hash ^= zobrist.enpassant_keys[epsq.file_of().toU3()];
         }
 
-        curr_hist.hash_key = self.hash;
+        self.hash_flat[self.game_ply] = self.hash;
 
         self.delta.reset();
-        curr_hist.accumulator.computed_accumulation = false;
-        curr_hist.accumulator.computed_score = false;
 
     }
 
-    // Unmakes a move, restoring the position to its previous state.
+    /// Unmakes a move, restoring the position to its previous state.
     pub fn undo(self: *Position, m: Move, comptime C: Color) void {
         const curr_hist = &self.history[self.game_ply];
         
@@ -1805,6 +1869,7 @@ pub const Position = struct {
                 const rd: u6 = if (C == .White) Square.f1.toU6() else Square.f8.toU6();
                 // Overlap-safe undo: remove rook from its castled square (if it moved),
                 // move king back, then restore rook to its starting square.
+                // TODO: the old way was to use move_piece_quiet function for rook, revert back to old ways
                 const rook_moved: bool = (rs != rd);
                 var rook_pc: Piece = Piece.NO_PIECE;
                 if (rook_moved) {
@@ -1820,6 +1885,7 @@ pub const Position = struct {
                 const rs: u6 = self.castle_rook_q_start[ci].toU6();
                 const rd: u6 = if (C == .White) Square.d1.toU6() else Square.d8.toU6();
                 // Overlap-safe undo: same sequence as OO
+                // TODO: the old way was to use move_piece_quiet function for rook, revert back to old ways
                 const rook_moved_q: bool = (rs != rd);
                 var rook_pc_q: Piece = Piece.NO_PIECE;
                 if (rook_moved_q) {
@@ -1862,11 +1928,9 @@ pub const Position = struct {
             self.hash ^= zobrist.castling_keys[curr_hist.castling] ^ zobrist.castling_keys[prev_hist.castling];
         }
 
-        self.pawn_entry = self.pawn_entry_stack[self.game_ply];
-        self.pawn_entry_valid = self.pawn_entry_valid_stack[self.game_ply];
     }
 
-    // Unmakes a null move.
+    /// Unmakes a null move.
     pub fn undo_null_move(self: *Position) void {
         self.side_to_play = self.side_to_play.change_side();
         self.hash ^= zobrist.side_key;
@@ -1877,12 +1941,9 @@ pub const Position = struct {
         if ( epsq != Square.NO_SQUARE) {
             self.hash ^= zobrist.enpassant_keys[epsq.file_of().toU3()];
         }
-
-        self.pawn_entry = self.pawn_entry_stack[self.game_ply];
-        self.pawn_entry_valid = self.pawn_entry_valid_stack[self.game_ply];
     }    
 
-    // Calculates the Zobrist hash for the current position from scratch.
+    /// Calculates the Zobrist hash for the current position from scratch.
     pub fn calculate_hash(self: Position) u64 {
         var hash: u64 = 0;
 
@@ -1922,7 +1983,7 @@ pub const Position = struct {
       
     }
 
-    // Prints an ASCII representation of the board to the console for debugging.
+    /// Prints an ASCII representation of the board to the console for debugging.
     pub fn print(self: Position) void {
         const s = "   +---+---+---+---+---+---+---+---+\n";
         const t = "     A   B   C   D   E   F   G   H\n";
@@ -1946,9 +2007,9 @@ pub const Position = struct {
         std.debug.print("Minor hash: 0x{x}\n", .{self.minor_hash});
     }
 
-    // To use unicode print, you have use command "chcp 65001" in terminal to switch to 
-    // To use unicode print, you have to use command "chcp 65001" in terminal to switch to
-    // Active code page: 65001, which properly shows the unicode characters
+    /// To use unicode print, you have use command "chcp 65001" in terminal to switch to 
+    /// To use unicode print, you have to use command "chcp 65001" in terminal to switch to
+    /// Active code page: 65001, which properly shows the unicode characters
     pub fn print_unicode(self: *Position) void {
         const s = "    -----------------\n";
         const t = "     A B C D E F G H\n";
@@ -1993,19 +2054,23 @@ pub const Position = struct {
         InvalidFullMoveCounter,
     };
 
-    // Sets the position from a FEN (Forsyth-Edwards Notation) string.
+    /// Sets the position from a FEN (Forsyth-Edwards Notation) string.
     pub fn set(self: *Position, fen: []const u8) !void {
 
         self.* = Position.new();
         self.fen_error_len = 0;
         var parts = std.mem.splitScalar(u8, fen, ' ');
-        const fen_position = parts.next().?;
+        const fen_position = parts.next() orelse return FenParseError.MissingField;
+        if (fen_position.len == 0) return FenParseError.MissingField;
 
         var ranks = std.mem.splitScalar(u8, fen_position, '/');
         var rank: u6 = 0;
         while (ranks.next()) |entry| {
+            if (rank >= 8) return FenParseError.InvalidPosition;
             var file: u6 = 0;
             for (entry) |c| {
+                if (file >= 8) return FenParseError.InvalidPosition;
+                if (c >= '1' and c <= '8' and file + (c - '0') > 8) return FenParseError.InvalidPosition;
                 const sq_u6: u6 = (7 - rank) * 8 + file;
                 const square = Square.fromU6(sq_u6);
                 const piece = switch (c) {
@@ -2042,6 +2107,7 @@ pub const Position = struct {
             }
             if (file != 8) {
                 // Record rank width issue
+                // TODO: for debugging purposes, I solved the issues, so you might just remove it
                 var buf: [128]u8 = undefined;
                 const msg = std.fmt.bufPrint(&buf, "Invalid rank width at rank {} (saw {} files)", .{ 8 - rank, file }) catch "";
                 const mlen = @min(msg.len, self.fen_error.len);
@@ -2052,6 +2118,7 @@ pub const Position = struct {
             rank += 1;
         }
         if (rank != 8) {
+            // TODO: for debugging purposes, I solved the issues, so you might just remove it
             var buf: [128]u8 = undefined;
             const msg = std.fmt.bufPrint(&buf, "Invalid position: expected 8 ranks, got {}", .{ rank }) catch "";
             const mlen = @min(msg.len, self.fen_error.len);
@@ -2060,7 +2127,7 @@ pub const Position = struct {
             return FenParseError.InvalidPosition;
         }
 
-        const active_color_fen = parts.next().?;
+        const active_color_fen = parts.next() orelse return FenParseError.MissingField;
         if (std.mem.eql(u8, active_color_fen, "w")) {
             self.side_to_play = Color.White;
         } else if (std.mem.eql(u8, active_color_fen, "b")) {
@@ -2219,6 +2286,8 @@ pub const Position = struct {
         // Accept missing field and default to no en passant square.
         if (parts.next()) |en_passant_fen| {
         if (!std.mem.eql(u8, en_passant_fen, "-")) {
+            if (en_passant_fen.len != 2 or en_passant_fen[0] < 'a' or en_passant_fen[0] > 'h' or
+                (en_passant_fen[1] != '3' and en_passant_fen[1] != '6')) return FenParseError.InvalidEnPassant;
             self.history[self.game_ply].epsq = Square.from_str(en_passant_fen);
             self.hash ^= zobrist.enpassant_keys[self.history[self.game_ply].epsq.file_of().toU3()];
             }
@@ -2229,8 +2298,9 @@ pub const Position = struct {
         self.hash ^= zobrist.castling_keys[self.history[self.game_ply].castling];
         // Build per-square castling-rights clear table based on detected starts
         // It works, but in better code this would be unneceserry 
+        // TODO: think about how to improve this
         self.rebuild_castle_rights_clear_table();
-        self.history[self.game_ply].hash_key = self.hash;
+        self.hash_flat[self.game_ply] = self.hash;
 
         // Parse optional halfmove and fullmove numbers
         if (parts.next()) |halfmove_fen| {
@@ -2249,7 +2319,7 @@ pub const Position = struct {
 
     }
 
-    // Rebuilds the table used to determine which castling rights are cleared by a move on a given square.
+    /// Rebuilds the table used to determine which castling rights are cleared by a move on a given square.
     fn rebuild_castle_rights_clear_table(self: *Position) void {
         // Reset
         self.castle_rights_clear_by_sq = @splat(0);
@@ -2281,8 +2351,8 @@ pub const Position = struct {
         }
     }
 
-    // Converts the current state of a `Position` struct into a FEN string.
-    // The caller is responsible for freeing the returned string using `allocator`.
+    /// Converts the current state of a `Position` struct into a FEN string.
+    /// The caller is responsible for freeing the returned string using `allocator`.
     pub fn get_fen(self: *Position, allocator: std.mem.Allocator) ![]u8 {
         var fen_parts = try std.ArrayList(u8).initCapacity(allocator, 128);
         defer fen_parts.deinit(allocator);
@@ -2337,6 +2407,7 @@ pub const Position = struct {
 
         if (self.is_chess960) {
             // Always output Shredder letters for 960/DFRC
+            // TODO: actually I saw that other engines output the standard letters, think about changing this to standard letters
             if ((castling_rights & Castling.WK.toU4()) != 0) {
                 has_castling = true;
                 const rs = self.castle_rook_k_start[Color.White.toU4()];
@@ -2951,7 +3022,7 @@ pub const Position = struct {
         }
     }
 
-    // Build a Chess960 back rank (array of 8 chars) for a given index (0..959).
+    /// Build a Chess960 back rank (array of 8 chars) for a given index (0..959).
     fn build_chess960_backrank(index: u16) ![8]u8 {
         if (index >= 960) return FenParseError.InvalidPosition;
 
@@ -3012,9 +3083,9 @@ pub const Position = struct {
         return back;
     }
 
-    // Set this position to the Chess960 start position corresponding to `index` (0..959).
-    // Places pieces on rank 1 for White and the same files on rank 8 for Black, with pawns on rank 2/7.
-    // Side to move is White and all castling rights are enabled (KQkq).
+    /// Set this position to the Chess960 start position corresponding to `index` (0..959).
+    /// Places pieces on rank 1 for White and the same files on rank 8 for Black, with pawns on rank 2/7.
+    /// Side to move is White and all castling rights are enabled (KQkq).
     pub fn set_chess960_start(self: *Position, index: u16) !void {
         const back = try build_chess960_backrank(index);
         var back_black: [8]u8 = undefined;
@@ -3031,8 +3102,8 @@ pub const Position = struct {
         self.is_chess960 = true;
     }
 
-    // Set this position to a Double Fischer Random (DFRC) start with independent indices.
-    // White uses `white_index` (0..959) for rank 1; Black uses `black_index` (0..959) for rank 8.
+    /// Set this position to a Double Fischer Random (DFRC) start with independent indices.
+    /// White uses `white_index` (0..959) for rank 1; Black uses `black_index` (0..959) for rank 8.
     pub fn set_dfrc_start(self: *Position, white_index: u16, black_index: u16) !void {
         const back_w = try build_chess960_backrank(white_index);
         const back_b_upper = try build_chess960_backrank(black_index);
@@ -3210,7 +3281,7 @@ pub const Position = struct {
         self.generate_legals_from_ctx(Us, ctx, list);
     }  
 
-    // Generates all legal moves in the current position.
+    /// Generates all legal moves in the current position.
     pub fn generate_noisy_legals_from_ctx(self: *Position, comptime Us: Color, ctx: MoveGenContext, list: *MoveList) void {
         if (ctx.check_count > 0) {
             self.generate_evasions(Us, ctx, list);
@@ -3226,7 +3297,7 @@ pub const Position = struct {
         self.generate_noisy_legals_from_ctx(Us, ctx, list);
     }          
 
-    // An alternative implementation for generating legal moves (potentially for testing/comparison).
+    /// An alternative implementation for generating legal moves (potentially for testing/comparison).
     pub fn generate_legals2(self: *Position, comptime Us: Color, list: *MoveList) void {
 
         generate_captures_list(self, Us, list);
@@ -3235,7 +3306,7 @@ pub const Position = struct {
         return;
     }
 
-    // Generates all legal quiet (non-tactical) moves.
+    /// Generates all legal quiet (non-tactical) moves.
     pub fn generate_quiets_list(self: *Position, comptime Us: Color, list: *MoveList) void {
         const ctx = self.computeMoveGenContext(Us);
 
@@ -3272,7 +3343,7 @@ pub const Position = struct {
         return;
     }
 
-    // Generates all legal capture moves.
+    /// Generates all legal capture moves.
     pub fn generate_captures_list(self: *Position, comptime Us: Color, list: *MoveList) void {
         const ctx = self.computeMoveGenContext(Us);
 

@@ -17,6 +17,7 @@ const search_params = @import("search_params.zig");
 const tuner = @import("tuner.zig");
 const compat_timer = @import("timer.zig");
 const compat = @import("compat.zig");
+const builtin = @import("builtin");
 
 pub const use_tb = @import("config").use_tb;
 
@@ -33,12 +34,14 @@ const MoveList = lists.MoveList;
 
 const UCI_COMMAND_MAX_LENGTH = 5000;
 
-var buffer = [1]u8{0} ** UCI_COMMAND_MAX_LENGTH;
-var stdout_buffer = [1]u8{0} ** UCI_COMMAND_MAX_LENGTH;
+var buffer: [UCI_COMMAND_MAX_LENGTH]u8 = @splat(0);
+var stdout_buffer: [UCI_COMMAND_MAX_LENGTH]u8 = @splat(0);
 var stdin_reader: compat.FileReader = undefined;
 var stdout_writer: compat.FileWriter = undefined;
 var stdin: *std.Io.Reader = undefined;
 pub var stdout: *std.Io.Writer = undefined;
+var stdout_mutex: std.Thread.Mutex = .{};
+threadlocal var stdout_line_locked = false;
 
 // UCI options
 var uci_chess960: bool = false; // Advertised to GUI; engine supports Chess960 from FEN
@@ -50,15 +53,17 @@ pub inline fn is_chess960() bool {
 const HASH_SIZE_MIN = 1;
 const HASH_SIZE_DEFAULT = 128;
 const HASH_SIZE_MAX = 4096;
+var hash_size_mb: u64 = HASH_SIZE_DEFAULT + 1;
 
 pub const empty_board = "8/8/8/8/8/8/8/8 w - - ";
 pub const start_position = "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1 ";
 
 pub var debug = false;
 
-pub const MAX_THREADS = 32;
+pub const MAX_THREADS = 8;
 pub var num_threads: usize = 1;
-pub var threads: [MAX_THREADS]?std.Thread = [_]?std.Thread{null} ** MAX_THREADS;
+var move_overhead_ms: u32 = search.DEFAULT_MOVE_OVERHEAD_MS;
+pub var threads: [MAX_THREADS]?std.Thread = @splat(null);
 pub var thinkers: [MAX_THREADS]Search = undefined;
 var pos: [MAX_THREADS]Position = undefined;
 
@@ -81,8 +86,68 @@ fn sync_position_chess960_state(curr_pos: *Position) void {
 }
 
 pub fn printout(writer: *std.Io.Writer, comptime str: []const u8, args: anytype) void {
+    if (!stdout_line_locked) stdout_mutex.lock();
+    defer if (!stdout_line_locked) stdout_mutex.unlock();
     writer.print(str, args) catch std.process.exit(0);
     writer.flush() catch std.process.exit(0);
+}
+
+pub fn begin_output_line() void {
+    stdout_mutex.lock();
+    stdout_line_locked = true;
+}
+
+pub fn end_output_line() void {
+    stdout_line_locked = false;
+    stdout_mutex.unlock();
+}
+
+fn stop_and_join_search(main_search_thread: *?std.Thread) void {
+    if (main_search_thread.*) |thread| {
+        @atomicStore(bool, &thinkers[0].coord.stop, true, .seq_cst);
+        thread.join();
+        main_search_thread.* = null;
+        @atomicStore(bool, &search_running, false, .seq_cst);
+    }
+}
+
+const DatagenTask = struct {
+    filename: []const u8,
+    cfg: datagen.GenConfig,
+    err: ?anyerror = null,
+};
+
+fn run_datagen_task(task: *DatagenTask) void {
+    datagen.generate_binary(std.heap.c_allocator, task.filename, task.cfg) catch |err| {
+        task.err = err;
+    };
+}
+
+fn invalidate_search_caches() void {
+    tt.TT.clear();
+    for (0..MAX_THREADS) |i| {
+        thinkers[i].clear_for_new_game();
+        for (pos[i].history[0 .. @as(usize, pos[i].game_ply) + 1]) |*state| {
+            state.accumulator.computed_accumulation = false;
+            state.accumulator.computed_score = false;
+        }
+        // NNUE move updates maintain phase but not the HCE incremental scores.
+        if (!nnue.engine_using_nnue) _ = pos[i].eval.clean_eval(&pos[i], null);
+    }
+}
+
+fn is_go_option(token: []const u8) bool {
+    inline for (.{ "wtime", "btime", "winc", "binc", "movestogo", "depth", "nodes", "mate", "movetime", "infinite", "inf", "searchmoves" }) |name| {
+        if (std.mem.eql(u8, token, name)) return true;
+    }
+    return false;
+}
+
+fn is_uci_move_token(token: []const u8) bool {
+    if (token.len != 4 and token.len != 5) return false;
+    if (token[0] < 'a' or token[0] > 'h' or token[2] < 'a' or token[2] > 'h' or
+        token[1] < '1' or token[1] > '8' or token[3] < '1' or token[3] > '8') return false;
+    return token.len == 4 or std.mem.indexOfScalar(u8, "qrbn", token[4]) != null;
 }
 
 fn io_error() noreturn { // Idea borowed from Eric Lang
@@ -91,6 +156,18 @@ fn io_error() noreturn { // Idea borowed from Eric Lang
 
 fn u32_from_str(str: []const u8) !u32 {
     return std.fmt.parseInt(u32, str, 10);
+}
+
+fn parse_perft_depth(token: []const u8) ?u4 {
+    const depth = u32_from_str(token) catch {
+        printout(stdout, "info string Invalid perft depth '{s}'\n", .{token});
+        return null;
+    };
+    if (depth > std.math.maxInt(u4)) {
+        printout(stdout, "info string Perft depth must be between 0 and 15\n", .{});
+        return null;
+    }
+    return @intCast(depth);
 }
 
 fn usize_from_str(str: []const u8) !usize {
@@ -105,10 +182,6 @@ fn i32_from_str(str: []const u8) !i32 {
     return std.fmt.parseInt(i32, str, 10);
 }
 
-pub fn i8_from_str(str: []const u8) i8 {
-    return std.fmt.parseInt(i8, std.mem.trim(u8, str, " "), 10) catch 0;
-}
-
 fn parse_and_apply_moves(curr_pos: *Position, moves_str: []const u8) !void {
     var it = std.mem.tokenizeAny(u8, moves_str, " \t\r\n");
 
@@ -117,9 +190,8 @@ fn parse_and_apply_moves(curr_pos: *Position, moves_str: []const u8) !void {
         if (move_tok.len == 0) continue;
         const move = Move.parse_move(move_tok, curr_pos) catch |err| {
             printout(stdout, "info string Invalid move '{s}': {any}\n", .{ move_tok, err });
-            continue;
+            return err;
         };
-        //const move = Move.parse_move(move_str, &pos[0]) catch continue;
         if (curr_pos.side_to_play == Color.White) {
             curr_pos.play(move, Color.White);
         } else {
@@ -155,19 +227,23 @@ pub fn init_all(allocator: std.mem.Allocator) !void {
     stdout = &stdout_writer.interface;
 }
 
-// Loads the embedded NNUE network if NNUE is enabled.
+/// Loads the embedded NNUE network if NNUE is enabled.
+/// Falls back gracefully if the embedded file is incompatible (e.g. architecture
+/// mismatch after a format change); setoption EvalFile can still load a net later.
 pub fn init_nnue_if_needed() !void {
     if (nnue.engine_using_nnue) {
-        try nnue.embed_and_init();
+        nnue.embed_and_init() catch |err| {
+            std.debug.print("info string Embedded NNUE failed ({}); use setoption EvalFile.\n", .{err});
+            nnue.engine_loaded_net = false;
+            nnue.engine_using_nnue = false;
+            return;
+        };
         nnue.engine_loaded_net = true;
     }
 }
 
 // Only define the functions on Windows
-const windows = if (@import("builtin").os.tag == .windows) @cImport({
-    @cDefine("WIN32_LEAN_AND_MEAN", "1");
-    @cInclude("windows.h");
-}) else struct {};
+const windows = if (@import("builtin").os.tag == .windows) @import("c_windows") else struct {};
 
 pub fn uci_loop(allocator: std.mem.Allocator) !void {
     try init_all(allocator);
@@ -180,7 +256,7 @@ pub fn uci_loop(allocator: std.mem.Allocator) !void {
     try init_nnue_if_needed();
     if (debug) std.debug.print("NNUE loaded = {}\n", .{nnue.engine_loaded_net});
 
-    try tt.TT.init(HASH_SIZE_DEFAULT + 1);
+    try tt.TT.init(hash_size_mb);
     defer tt.TT.deinit();
 
     for (0..MAX_THREADS) |i| {
@@ -192,7 +268,7 @@ pub fn uci_loop(allocator: std.mem.Allocator) !void {
 
     // Mark engine as idle at startup so `isready` replies.
 
-    @atomicStore(bool, &thinkers[0].stop, true, .seq_cst);
+    @atomicStore(bool, &thinkers[0].coord.stop, true, .seq_cst);
 
     var main_search_thread: ?std.Thread = null;
 
@@ -208,20 +284,41 @@ pub fn uci_loop(allocator: std.mem.Allocator) !void {
         if (input.len == 0) continue :mainloop;
 
         var words = std.mem.splitScalar(u8, input, ' ');
-        const command = words.next().?;
+        const command = words.next() orelse continue :mainloop;
+
+        // Only protocol status commands may run alongside a search. All other
+        // commands can read or change the position, options, or transposition table.
+        if (!std.mem.eql(u8, command, "go") and
+            !std.mem.eql(u8, command, "stop") and
+            !std.mem.eql(u8, command, "quit") and
+            !std.mem.eql(u8, command, "exit") and
+            !std.mem.eql(u8, command, "isready") and
+            !std.mem.eql(u8, command, "uci"))
+        {
+            stop_and_join_search(&main_search_thread);
+        }
 
         if (std.mem.eql(u8, command, "uci")) {
             if (debug) std.debug.print("uci command\n", .{});
-            printout(stdout, "id name Lambergar 1.5\n", .{});
+            printout(stdout, "id name Lambergar 1.6\n", .{});
             printout(stdout, "id author Janez Podobnik\n", .{});
+            printout(stdout, "info string built with Zig {d}.{d}.{d}\n", .{ builtin.zig_version.major, builtin.zig_version.minor, builtin.zig_version.patch });
             printout(stdout, "option name Hash type spin default {d} min {d} max {d}\n", .{ HASH_SIZE_DEFAULT, HASH_SIZE_MIN, HASH_SIZE_MAX });
+            if (comptime builtin.os.tag == .windows) {
+                printout(stdout, "option name LargePages type check default false\n", .{});
+            }
             printout(stdout, "option name Threads type spin default {d} min {d} max {d}\n", .{ 1, 1, MAX_THREADS });
+            printout(stdout, "option name MoveOverhead type spin default {d} min 0 max 5000\n", .{search.DEFAULT_MOVE_OVERHEAD_MS});
             printout(stdout, "option name UseNNUE type check default {}\n", .{nnue.engine_using_nnue});
             printout(stdout, "option name UCI_Chess960 type check default {}\n", .{uci_chess960});
-            //printout(stdout,"option name EvalFile type string default \n", .{});
+            printout(stdout, "option name EvalFile type string default \n", .{});
             printout(stdout, "option name Debug type check default {}\n", .{debug});
-            inline for (search_params.parameter_defs) |def| {
-                printout(stdout, "option name {s} type spin default {d} min {d} max {d}\n", .{ def.name, def.default_value, def.min, def.max });
+            // Tournament builds hide tuning knobs; fastchess needs them
+            // advertised when using the optional -Dtuning=true build.
+            if (@import("config").tuning) {
+                for (search_params.parameter_defs) |param| {
+                    printout(stdout, "option name {s} type spin default {d} min {d} max {d}\n", .{ param.name, param.default_value, param.min, param.max });
+                }
             }
             if (use_tb) {
                 printout(stdout, "option name SyzygyPath type string default <empty>\n", .{});
@@ -229,20 +326,41 @@ pub fn uci_loop(allocator: std.mem.Allocator) !void {
             }
             printout(stdout, "uciok\n", .{});
         } else if (std.mem.eql(u8, command, "go")) {
-            if (main_search_thread) |thread| {
-                @atomicStore(bool, &thinkers[0].stop, true, .seq_cst);
-                thread.join();
-                main_search_thread = null;
-                @atomicStore(bool, &search_running, false, .seq_cst);
-            }
-            @atomicStore(bool, &thinkers[0].stop, false, .seq_cst);
+            const command_started_at = try compat_timer.Instant.now();
+            stop_and_join_search(&main_search_thread);
+            @atomicStore(bool, &thinkers[0].coord.stop, false, .seq_cst);
 
             thinkers[0].manager = search.SearchManager.new();
+            thinkers[0].manager.move_overhead_ms = move_overhead_ms;
+            thinkers[0].command_started_at = command_started_at;
+            thinkers[0].max_depth = search.MAX_DEPTH - 1;
+            var root_moves: MoveList = .{};
+            var root_moves_restricted = false;
+            var parsing_searchmoves = false;
 
             while (words.next()) |arg| {
-                if (std.mem.eql(u8, arg, "ponder")) {
-                    thinkers[0].manager.ponder = false;
-                } else if (std.mem.eql(u8, arg, "wtime")) {
+                if (arg.len == 0) continue;
+                if (std.mem.eql(u8, arg, "searchmoves")) {
+                    root_moves_restricted = true;
+                    parsing_searchmoves = true;
+                    continue;
+                }
+                if (parsing_searchmoves and !is_go_option(arg)) {
+                    if (is_uci_move_token(arg)) {
+                        const move = Move.parse_move(arg, &pos[0]) catch continue;
+                        var duplicate = false;
+                        for (root_moves.moves[0..root_moves.count]) |existing| {
+                            if (move.equal(existing)) {
+                                duplicate = true;
+                                break;
+                            }
+                        }
+                        if (!duplicate and root_moves.count < search.MAX_MOVES) root_moves.append(move);
+                    }
+                    continue;
+                }
+                parsing_searchmoves = false;
+                if (std.mem.eql(u8, arg, "wtime")) {
                     if (words.next()) |val| thinkers[0].manager.wtime = u64_from_str(val) catch continue;
                 } else if (std.mem.eql(u8, arg, "btime")) {
                     if (words.next()) |val| thinkers[0].manager.btime = u64_from_str(val) catch continue;
@@ -253,7 +371,7 @@ pub fn uci_loop(allocator: std.mem.Allocator) !void {
                 } else if (std.mem.eql(u8, arg, "movestogo")) {
                     if (words.next()) |val| thinkers[0].manager.movestogo = u32_from_str(val) catch continue;
                 } else if (std.mem.eql(u8, arg, "depth")) {
-                    if (words.next()) |val| thinkers[0].max_depth = u32_from_str(val) catch continue;
+                    if (words.next()) |val| thinkers[0].max_depth = std.math.clamp(u32_from_str(val) catch continue, 1, search.MAX_DEPTH - 1);
                 } else if (std.mem.eql(u8, arg, "nodes")) {
                     if (words.next()) |val| thinkers[0].manager.max_nodes = u32_from_str(val) catch continue;
                 } else if (std.mem.eql(u8, arg, "mate")) {
@@ -262,12 +380,25 @@ pub fn uci_loop(allocator: std.mem.Allocator) !void {
                     if (words.next()) |val| thinkers[0].manager.movetime = u64_from_str(val) catch continue;
                 } else if (std.mem.eql(u8, arg, "infinite") or std.mem.eql(u8, arg, "inf")) {
                     thinkers[0].manager.infinite = true;
-                } else if (std.mem.eql(u8, arg, "searchmoves")) {
-                    continue; // Unimplemented
                 }
             }
 
             thinkers[0].manager.configure(&pos[0]);
+            if (debug) {
+                printout(stdout, "info string timecontrol soft {d} hard {d} overhead {d} ms\n", .{
+                    thinkers[0].manager.early_ms, thinkers[0].manager.max_ms, move_overhead_ms,
+                });
+            }
+            if (thinkers[0].manager.max_depth) |limit| thinkers[0].max_depth = limit;
+            if (root_moves_restricted and root_moves.count == 0) {
+                printout(stdout, "info string No legal searchmoves supplied\n", .{});
+                printout(stdout, "bestmove 0000\n", .{});
+                continue;
+            }
+            for (0..num_threads) |i| {
+                thinkers[i].root_moves = root_moves;
+                thinkers[i].root_moves_restricted = root_moves_restricted;
+            }
             tt.TT.increase_age();
 
             for (1..num_threads) |i| {
@@ -276,6 +407,7 @@ pub fn uci_loop(allocator: std.mem.Allocator) !void {
                 // tag helpers with id/seed for slight diversification
                 thinkers[i].thread_id = @as(u8, @intCast(i));
                 thinkers[i].seed = 0x9e3779b9 * @as(u32, @intCast(i));
+                @atomicStore(bool, &thinkers[i].coord.stop, false, .seq_cst);
                 pos[i] = pos[0].copy();
                 const delta: i32 = @as(i32, 5 + @divFloor(@as(i32, @intCast(i)), 2) * 2);
                 threads[i] = try std.Thread.spawn(.{}, search.start_search, .{ &thinkers[i], &pos[i], delta });
@@ -287,11 +419,12 @@ pub fn uci_loop(allocator: std.mem.Allocator) !void {
 
             main_search_thread = try std.Thread.spawn(.{}, search.start_main_search, .{ &thinkers[0], &pos[0] });
         } else if (std.mem.eql(u8, command, "quit") or std.mem.eql(u8, command, "exit")) {
-            @atomicStore(bool, &thinkers[0].stop, true, .seq_cst);
+            @atomicStore(bool, &thinkers[0].coord.stop, true, .seq_cst);
             break :mainloop;
         } else if (std.mem.eql(u8, command, "stop")) {
-            //thinker.stop = true;
-            @atomicStore(bool, &thinkers[0].stop, true, .seq_cst);
+            for (0..num_threads) |i| {
+                @atomicStore(bool, &thinkers[i].coord.stop, true, .seq_cst);
+            }
         } else if (std.mem.eql(u8, command, "isready")) {
             // UCI: respond to `isready` immediately, even while searching.
             printout(stdout, "readyok\n", .{});
@@ -303,44 +436,93 @@ pub fn uci_loop(allocator: std.mem.Allocator) !void {
                 debug = false;
             } else continue;
         } else if (std.mem.eql(u8, command, "setoption")) {
-            var arg = words.next().?;
+            var arg = words.next() orelse continue;
             if (std.mem.eql(u8, arg, "name")) {
-                arg = words.next().?;
+                arg = words.next() orelse continue;
                 if (std.mem.eql(u8, arg, "Hash")) {
-                    arg = words.next().?;
+                    arg = words.next() orelse continue;
                     if (std.mem.eql(u8, arg, "value")) {
-                        const hash_size = try u64_from_str(words.next() orelse continue);
+                        const hash_size_token = words.next() orelse {
+                            printout(stdout, "info string Missing Hash size\n", .{});
+                            continue;
+                        };
+                        const hash_size = u64_from_str(hash_size_token) catch {
+                            printout(stdout, "info string Invalid Hash size '{s}'\n", .{hash_size_token});
+                            continue;
+                        };
+                        if (hash_size < HASH_SIZE_MIN or hash_size > HASH_SIZE_MAX) {
+                            printout(stdout, "info string Hash size must be between {d} and {d} MB\n", .{ HASH_SIZE_MIN, HASH_SIZE_MAX });
+                            continue;
+                        }
                         try tt.TT.init(hash_size);
+                        hash_size_mb = hash_size;
+                        if (builtin.os.tag == .windows and tt.TT.windows_large_pages_requested) {
+                            printout(stdout, "info string LargePages active: {}\n", .{tt.TT.windows_large_pages_active});
+                        }
                     } else continue;
-                } else if ((std.mem.eql(u8, arg, "Clear")) and (std.mem.eql(u8, words.next().?, "Hash"))) {
-                    tt.TT.clear();
+                } else if (builtin.os.tag == .windows and std.mem.eql(u8, arg, "LargePages")) {
+                    if (!std.mem.eql(u8, words.next() orelse continue, "value")) continue;
+                    const value = words.next() orelse continue;
+                    const requested = if (std.mem.eql(u8, value, "true")) true else if (std.mem.eql(u8, value, "false")) false else {
+                        printout(stdout, "info string Invalid LargePages value\n", .{});
+                        continue;
+                    };
+                    if (requested != tt.TT.windows_large_pages_requested) {
+                        tt.TT.windows_large_pages_requested = requested;
+                        try tt.TT.init(hash_size_mb);
+                    }
+                    printout(stdout, "info string LargePages active: {}\n", .{tt.TT.windows_large_pages_active});
+                } else if (std.mem.eql(u8, arg, "Clear")) {
+                    if (std.mem.eql(u8, words.next() orelse continue, "Hash")) tt.TT.clear();
                 } else if (std.mem.eql(u8, arg, "Threads")) {
-                    arg = words.next().?;
+                    arg = words.next() orelse continue;
                     if (std.mem.eql(u8, arg, "value")) {
-                        num_threads = std.math.clamp(try usize_from_str(words.next() orelse continue), 1, MAX_THREADS);
-                        @atomicStore(bool, &thinkers[0].stop, true, .seq_cst);
+                        const thread_count_token = words.next() orelse {
+                            printout(stdout, "info string Missing Threads value\n", .{});
+                            continue;
+                        };
+                        const requested_threads = usize_from_str(thread_count_token) catch {
+                            printout(stdout, "info string Invalid Threads value '{s}'\n", .{thread_count_token});
+                            continue;
+                        };
+                        num_threads = std.math.clamp(requested_threads, 1, MAX_THREADS);
+                        @atomicStore(bool, &thinkers[0].coord.stop, true, .seq_cst);
                         printout(stdout, "Threads set to: {}\n", .{num_threads});
                     } else continue;
+                } else if (std.mem.eql(u8, arg, "MoveOverhead")) {
+                    if (!std.mem.eql(u8, words.next() orelse continue, "value")) continue;
+                    const token = words.next() orelse continue;
+                    const requested = u32_from_str(token) catch {
+                        printout(stdout, "info string Invalid MoveOverhead value\n", .{});
+                        continue;
+                    };
+                    if (requested > 5000) {
+                        printout(stdout, "info string MoveOverhead must be between 0 and 5000 ms\n", .{});
+                        continue;
+                    }
+                    move_overhead_ms = requested;
                 } else if (std.mem.eql(u8, arg, "UseNNUE")) {
-                    arg = words.next().?;
+                    arg = words.next() orelse continue;
                     if (std.mem.eql(u8, arg, "value")) {
-                        arg = words.next().?;
+                        arg = words.next() orelse continue;
+                        const previous = nnue.engine_using_nnue;
                         if (std.mem.eql(u8, arg, "true")) {
                             nnue.engine_using_nnue = nnue.engine_loaded_net;
                         } else if (std.mem.eql(u8, arg, "false")) {
                             nnue.engine_using_nnue = false;
                         } else {
-                            nnue.engine_using_nnue = true;
+                            continue;
                         }
+                        if (nnue.engine_using_nnue != previous) invalidate_search_caches();
                         if (debug) {
                             std.debug.print("UseNNue = {}\n", .{nnue.engine_using_nnue});
                         }
                     } else continue;
                 } else if (std.mem.eql(u8, arg, "UCI_Chess960")) {
-                    arg = words.next().?;
+                    arg = words.next() orelse continue;
 
                     if (std.mem.eql(u8, arg, "value")) {
-                        arg = words.next().?;
+                        arg = words.next() orelse continue;
 
                         if (std.mem.eql(u8, arg, "true")) {
                             uci_chess960 = true;
@@ -355,54 +537,81 @@ pub fn uci_loop(allocator: std.mem.Allocator) !void {
                             std.debug.print("UCI_Chess960 = {}\n", .{uci_chess960});
                         }
                     } else continue;
+                } else if (std.mem.eql(u8, arg, "Debug")) {
+                    arg = words.next() orelse continue;
+                    if (!std.mem.eql(u8, arg, "value")) continue;
+                    arg = words.next() orelse continue;
+                    if (std.mem.eql(u8, arg, "true")) {
+                        debug = true;
+                    } else if (std.mem.eql(u8, arg, "false")) {
+                        debug = false;
+                    }
                 } else if (search_params.find_by_name(arg)) |param_id| {
-                    arg = words.next().?;
+                    arg = words.next() orelse continue;
                     if (std.mem.eql(u8, arg, "value")) {
                         const raw_token = words.next() orelse continue;
                         const raw_val = i32_from_str(raw_token) catch continue;
                         const result = search_params.set_by_id(param_id, raw_val);
-                        if (result.changed and param_id == search_params.ParameterId.lmr_log_scale) {
-                            search.init_lmr();
+                        if (result.changed) {
+                            if (param_id == search_params.ParameterId.lmr_log_scale) search.init_lmr();
+                            invalidate_search_caches();
                         }
                         const def = search_params.parameter_defs[@intFromEnum(param_id)];
                         printout(stdout, "info string {s} = {d}\n", .{ def.name, result.value });
                     } else continue;
                 } else if (std.mem.eql(u8, arg, "EvalFile")) {
-                    nnue.engine_loaded_net = false;
-                    const nnue_file_name = words.next() orelse continue :mainloop;
-                    try nnue.init_specific_net(allocator, nnue_file_name);
-                    nnue.engine_loaded_net = true;
-                    if (debug) {
-                        std.debug.print("NNUE loaded = {}\n", .{nnue.engine_loaded_net});
+                    arg = words.next() orelse continue :mainloop;
+                    if (std.mem.eql(u8, arg, "value")) {
+                        const nnue_file_name = std.mem.trim(u8, words.rest(), " \t");
+                        if (nnue_file_name.len == 0) continue :mainloop;
+                        nnue.init_specific_net(allocator, nnue_file_name) catch |err| {
+                            printout(stdout, "info string EvalFile load error: {}\n", .{err});
+                            continue :mainloop;
+                        };
+                        nnue.engine_loaded_net = true;
+                        invalidate_search_caches();
+                        if (debug) {
+                            std.debug.print("NNUE loaded = {}\n", .{nnue.engine_loaded_net});
+                        }
                     }
                 } else if (use_tb and std.mem.eql(u8, arg, "SyzygyPath")) {
-                    arg = words.next().?;
+                    arg = words.next() orelse continue;
                     if (std.mem.eql(u8, arg, "value")) {
+                        const path_value = std.mem.trim(u8, words.rest(), " \t");
+                        const new_path: ?[]const u8 = if (path_value.len == 0 or std.mem.eql(u8, path_value, "<empty>"))
+                            null
+                        else
+                            try allocator.dupe(u8, path_value);
                         if (syzygy_path) |old_path| {
                             allocator.free(old_path);
                         }
-
-                        const new_path = words.next() orelse null;
-                        if (new_path == null or std.mem.eql(u8, new_path.?, "<empty>")) {
-                            syzygy_path = null;
+                        syzygy_path = new_path;
+                        if (new_path == null) {
                             _ = printout(stdout, "info string SyzygyPath cleared.\n", .{});
                         } else {
-                            // Create a durable copy of the path
-                            syzygy_path = try allocator.dupe(u8, new_path.?);
                             _ = printout(stdout, "info string SyzygyPath set to: {s}\n", .{syzygy_path.?});
                         }
 
-                        fathom.free_tablebases();
                         fathom.init_tablebases(allocator, syzygy_path) catch |err| {
                             _ = printout(stdout, "info string Failed to initialize Syzygy with new path: {any}\n", .{err});
                         };
                     } else continue;
                 } else if (use_tb and std.mem.eql(u8, arg, "SyzygyProbeDepth")) {
-                    arg = words.next().?;
+                    arg = words.next() orelse continue;
                     if (std.mem.eql(u8, arg, "value")) {
-                        const depth = i8_from_str(words.next() orelse continue);
-                        if (depth < 0 or depth > 127) continue;
-                        fathom.tb_probe_depth = depth;
+                        const depth_token = words.next() orelse {
+                            printout(stdout, "info string Missing SyzygyProbeDepth value\n", .{});
+                            continue;
+                        };
+                        const depth = u32_from_str(depth_token) catch {
+                            printout(stdout, "info string Invalid SyzygyProbeDepth value '{s}'\n", .{depth_token});
+                            continue;
+                        };
+                        if (depth > 127) {
+                            printout(stdout, "info string SyzygyProbeDepth must be between 0 and 127\n", .{});
+                            continue;
+                        }
+                        fathom.tb_probe_depth = @intCast(depth);
                         _ = printout(stdout, "info string SyzygyProbeDepth set to: {d}\n", .{fathom.tb_probe_depth});
                     } else continue;
                 } else continue;
@@ -420,7 +629,8 @@ pub fn uci_loop(allocator: std.mem.Allocator) !void {
                 continue;
             };
 
-            pos[0] = Position.new();
+            const previous_chess960 = uci_chess960;
+            var next_pos = Position.new();
             if (std.mem.eql(u8, pos_variant, "fen")) {
                 var parts = std.mem.splitSequence(u8, words.rest(), "moves");
                 const fen = parts.next() orelse {
@@ -430,21 +640,27 @@ pub fn uci_loop(allocator: std.mem.Allocator) !void {
 
                 const fen_trim = std.mem.trim(u8, fen, " ");
 
-                pos[0].set(fen_trim) catch |err| {
+                next_pos.set(fen_trim) catch |err| {
                     printout(stdout, "info string Invalid FEN: {s}\n", .{@errorName(err)});
                     continue; // or continue loop, depending on context
                 };
-                sync_position_chess960_state(&pos[0]);
+                sync_position_chess960_state(&next_pos);
 
                 if (parts.rest().len > 0) {
-                    try parse_and_apply_moves(&pos[0], parts.rest());
+                    parse_and_apply_moves(&next_pos, parts.rest()) catch {
+                        uci_chess960 = previous_chess960;
+                        continue :mainloop;
+                    };
                 }
             } else if (std.mem.eql(u8, pos_variant, "startpos")) {
-                try pos[0].set(start_position);
-                sync_position_chess960_state(&pos[0]);
+                try next_pos.set(start_position);
+                sync_position_chess960_state(&next_pos);
                 if (words.next()) |keyword| {
                     if (std.mem.eql(u8, keyword, "moves")) {
-                        try parse_and_apply_moves(&pos[0], words.rest());
+                        parse_and_apply_moves(&next_pos, words.rest()) catch {
+                            uci_chess960 = previous_chess960;
+                            continue :mainloop;
+                        };
                     }
                 }
             } else if (std.mem.eql(u8, pos_variant, "startposfrc")) {
@@ -458,19 +674,22 @@ pub fn uci_loop(allocator: std.mem.Allocator) !void {
                     continue;
                 };
 
-                pos[0].set_chess960_start(idx) catch |err| {
+                next_pos.set_chess960_start(idx) catch |err| {
                     printout(stdout, "info string Failed to set Chess960 start: {any}\n", .{err});
                     continue;
                 };
-                sync_position_chess960_state(&pos[0]);
+                sync_position_chess960_state(&next_pos);
 
-                const rank1 = collect_rank_string(&pos[0], Rank.RANK1);
-                const rank8 = collect_rank_string(&pos[0], Rank.RANK8);
+                const rank1 = collect_rank_string(&next_pos, Rank.RANK1);
+                const rank8 = collect_rank_string(&next_pos, Rank.RANK8);
                 printout(stdout, "info string {s} {s}\n", .{ rank1[0..], rank8[0..] });
 
                 if (words.next()) |keyword| {
                     if (std.mem.eql(u8, keyword, "moves")) {
-                        try parse_and_apply_moves(&pos[0], words.rest());
+                        parse_and_apply_moves(&next_pos, words.rest()) catch {
+                            uci_chess960 = previous_chess960;
+                            continue :mainloop;
+                        };
                     }
                 }
             } else if (std.mem.eql(u8, pos_variant, "startposdfrc")) {
@@ -492,25 +711,29 @@ pub fn uci_loop(allocator: std.mem.Allocator) !void {
                     continue;
                 };
 
-                pos[0].set_dfrc_start(white_idx, black_idx) catch |err| {
+                next_pos.set_dfrc_start(white_idx, black_idx) catch |err| {
                     printout(stdout, "info string Failed to set DFRC start: {any}\n", .{err});
                     continue;
                 };
-                sync_position_chess960_state(&pos[0]);
+                sync_position_chess960_state(&next_pos);
 
-                const rank1 = collect_rank_string(&pos[0], Rank.RANK1);
-                const rank8 = collect_rank_string(&pos[0], Rank.RANK8);
+                const rank1 = collect_rank_string(&next_pos, Rank.RANK1);
+                const rank8 = collect_rank_string(&next_pos, Rank.RANK8);
                 printout(stdout, "info string {s} {s}\n", .{ rank1[0..], rank8[0..] });
 
                 if (words.next()) |keyword| {
                     if (std.mem.eql(u8, keyword, "moves")) {
-                        try parse_and_apply_moves(&pos[0], words.rest());
+                        parse_and_apply_moves(&next_pos, words.rest()) catch {
+                            uci_chess960 = previous_chess960;
+                            continue :mainloop;
+                        };
                     }
                 }
             } else {
                 printout(stdout, "info string Unknown position variant '{s}'\n", .{pos_variant});
                 continue;
             }
+            pos[0] = next_pos;
         } else if (std.mem.eql(u8, command, "board")) {
             pos[0].print_unicode();
             //pos[0].print();
@@ -558,10 +781,14 @@ pub fn uci_loop(allocator: std.mem.Allocator) !void {
 
             printout(stdout, "\n", .{});
         } else if (std.mem.eql(u8, command, "eval")) {
-            printout(stdout, "{d} (from white's perspective)\n", .{pos[0].eval.eval(&pos[0], Color.White)});
+            const white_score = if (pos[0].side_to_play == Color.White)
+                pos[0].eval.eval(&pos[0], Color.White)
+            else
+                -pos[0].eval.eval(&pos[0], Color.Black);
+            printout(stdout, "{d} (from white's perspective)\n", .{white_score});
         } else if (std.mem.eql(u8, command, "perft")) {
-            const depth = try u32_from_str(words.next() orelse "1");
-            const report = perft.perft_test(&pos[0], @as(u4, @intCast(depth)));
+            const depth = parse_perft_depth(words.next() orelse "1") orelse continue;
+            const report = perft.perft_test(&pos[0], depth);
             const elapsed_nanos = @as(f64, @floatFromInt(report.time_elapsed));
             const elapsed_seconds = elapsed_nanos / 1_000_000_000;
 
@@ -577,9 +804,9 @@ pub fn uci_loop(allocator: std.mem.Allocator) !void {
                 printout(stdout, "{d:.3}MN/s\n", .{nps / 1_000_000});
             }
         } else if (std.mem.eql(u8, command, "perftdiv")) {
-            const depth = try u32_from_str(words.next() orelse "1");
+            const depth = parse_perft_depth(words.next() orelse "1") orelse continue;
 
-            perft.perft_test_div(&pos[0], @as(u4, @intCast(depth)));
+            perft.perft_test_div(&pos[0], depth);
         } else if (std.mem.eql(u8, command, "validate")) {
             var list: MoveList = .{};
 
@@ -621,9 +848,7 @@ pub fn uci_loop(allocator: std.mem.Allocator) !void {
         } else if (std.mem.eql(u8, command, "perftchild")) {
 
             // Syntax: perftchild <move1> <move2> ... <depth>
-
             // Depth is the last token; preceding tokens are UCI moves applied from current position.
-
             // Build a temporary copy of the current position, apply moves, then run a quiet split at that node.
 
             const tail = words.rest();
@@ -644,8 +869,7 @@ pub fn uci_loop(allocator: std.mem.Allocator) !void {
                 printout(stdout, "info string perftchild requires args: <moves...> <depth>\n", .{});
             } else {
                 const depth_tok = tok_list.items[tok_list.items.len - 1];
-                const depth_val = u32_from_str(depth_tok) catch 1;
-                const d: u4 = @intCast(depth_val);
+                const d = parse_perft_depth(depth_tok) orelse continue;
 
                 // Build temp position
                 var tmp = pos[0].copy();
@@ -660,6 +884,11 @@ pub fn uci_loop(allocator: std.mem.Allocator) !void {
                         break;
                     };
                     if (tmp.side_to_play == Color.White) tmp.play(mv, Color.White) else tmp.play(mv, Color.Black);
+                }
+
+                if (d == 0) {
+                    printout(stdout, "Moves: 0\nNodes: 1\n", .{});
+                    continue;
                 }
 
                 // Quiet split without board rendering
@@ -692,9 +921,9 @@ pub fn uci_loop(allocator: std.mem.Allocator) !void {
                 printout(stdout, "Nodes: {}\n", .{total_nodes});
             }
         } else if (std.mem.eql(u8, command, "perftstats")) {
-            const depth = try u32_from_str(words.next() orelse "1");
+            const depth = parse_perft_depth(words.next() orelse "1") orelse continue;
 
-            perft.perft_test_with_stats(&pos[0], @as(u4, @intCast(depth)));
+            perft.perft_test_with_stats(&pos[0], depth);
         } else if (std.mem.eql(u8, command, "datagen")) {
             // Usage: datagen games N [depth D] [plies P] [random FIRST NEXT] [debug] [strict] [skipnoisy] [filename NAME.bin] [eval NNUE|HCE] [format bin40|binhce]
             var cfg: datagen.GenConfig = .{};
@@ -730,10 +959,30 @@ pub fn uci_loop(allocator: std.mem.Allocator) !void {
                     if (words.next()) |v| cfg.save_min_ply = usize_from_str(v) catch cfg.save_min_ply;
                 } else if (std.mem.eql(u8, arg, "save_max_ply")) {
                     if (words.next()) |v| cfg.save_max_ply = usize_from_str(v) catch cfg.save_max_ply;
-                } else if (std.mem.eql(u8, arg, "adjudicate_draws_by_score")) {
-                    cfg.adjudicate_draws_by_score = true;
+                } else if (std.mem.eql(u8, arg, "draw_movenumber")) {
+                    if (words.next()) |v| cfg.draw_movenumber = u32_from_str(v) catch cfg.draw_movenumber;
+                } else if (std.mem.eql(u8, arg, "draw_movecount")) {
+                    if (words.next()) |v| cfg.draw_movecount = u32_from_str(v) catch cfg.draw_movecount;
+                } else if (std.mem.eql(u8, arg, "draw_score")) {
+                    if (words.next()) |v| cfg.draw_score = u32_from_str(v) catch cfg.draw_score;
+                } else if (std.mem.eql(u8, arg, "resign_movecount")) {
+                    if (words.next()) |v| cfg.resign_movecount = u32_from_str(v) catch cfg.resign_movecount;
+                } else if (std.mem.eql(u8, arg, "resign_score")) {
+                    if (words.next()) |v| cfg.resign_score = u32_from_str(v) catch cfg.resign_score;
+                } else if (std.mem.eql(u8, arg, "max_moves")) {
+                    if (words.next()) |v| cfg.max_moves = u32_from_str(v) catch cfg.max_moves;
                 } else if (std.mem.eql(u8, arg, "adjudicate_draws_by_insufficient_mating_material")) {
-                    cfg.adjudicate_draws_by_insufficient_mating_material = true;
+                    if (words.next()) |v| {
+                        cfg.adjudicate_draws_by_insufficient_mating_material = std.ascii.eqlIgnoreCase(v, "true");
+                    } else {
+                        cfg.adjudicate_draws_by_insufficient_mating_material = true;
+                    }
+                } else if (std.mem.eql(u8, arg, "std_pc")) {
+                    if (words.next()) |v| cfg.dist.std_pc = std.fmt.parseFloat(f32, v) catch cfg.dist.std_pc;
+                } else if (std.mem.eql(u8, arg, "frc_pc")) {
+                    if (words.next()) |v| cfg.dist.frc_pc = std.fmt.parseFloat(f32, v) catch cfg.dist.frc_pc;
+                } else if (std.mem.eql(u8, arg, "dfrc_pc")) {
+                    if (words.next()) |v| cfg.dist.dfrc_pc = std.fmt.parseFloat(f32, v) catch cfg.dist.dfrc_pc;
                 } else if (std.mem.eql(u8, arg, "eval")) {
                     if (words.next()) |mode| {
                         if (std.ascii.eqlIgnoreCase(mode, "hce")) {
@@ -773,12 +1022,24 @@ pub fn uci_loop(allocator: std.mem.Allocator) !void {
             if (!std.mem.endsWith(u8, final_name, ext)) {
                 final_name = std.fmt.allocPrint(allocator, "{s}{s}", .{ cfg.filename, ext }) catch cfg.filename;
             }
-            nnue.engine_using_nnue = cfg.eval_mode == datagen.EvalMode.NNUE;
+            const previous_use_nnue = nnue.engine_using_nnue;
+            const previous_chess960 = uci_chess960;
             printout(stdout, "info string datagen start games={} depth={} plies={} bin={s} eval={s} format={s}\n", .{ cfg.games, cfg.best_depth, cfg.max_plies, final_name, @tagName(cfg.eval_mode), @tagName(cfg.format) });
-            datagen.generate_binary(std.heap.c_allocator, final_name, cfg) catch |err| {
-                printout(stdout, "info string datagen failed: {any}\n", .{err});
+            // The command loop keeps large position temporaries in its stack frame.
+            // Run generation on its own stack and join before reading the next command.
+            var task = DatagenTask{ .filename = final_name, .cfg = cfg };
+            const worker = std.Thread.spawn(.{ .stack_size = 16 * 1024 * 1024 }, run_datagen_task, .{&task}) catch |err| {
+                printout(stdout, "info string datagen failed to start: {any}\n", .{err});
                 continue;
             };
+            worker.join();
+            nnue.engine_using_nnue = previous_use_nnue;
+            uci_chess960 = previous_chess960;
+            invalidate_search_caches();
+            if (task.err) |err| {
+                printout(stdout, "info string datagen failed: {any}\n", .{err});
+                continue;
+            }
             printout(stdout, "info string datagen done\n", .{});
         } else if (std.mem.eql(u8, command, "hcefeatures")) {
             var feats = tuner.Tuner.new();
@@ -789,7 +1050,7 @@ pub fn uci_loop(allocator: std.mem.Allocator) !void {
             defer out.deinit(allocator);
             var first: bool = true;
 
-            const TUNER_FIELDS = std.meta.fields(tuner.Tuner);
+            const TUNER_FIELDS = comptime std.meta.fields(tuner.Tuner);
             inline for (TUNER_FIELDS) |f| {
                 if (comptime !std.mem.eql(u8, f.name, "pos_count")) {
                     const bytes = std.mem.asBytes(&@field(feats, f.name));
@@ -830,7 +1091,7 @@ pub fn uci_loop(allocator: std.mem.Allocator) !void {
                 var out = std.ArrayListUnmanaged(u8).empty;
                 defer out.deinit(allocator);
                 var first: bool = true;
-                const TUNER_FIELDS = std.meta.fields(tuner.Tuner);
+                const TUNER_FIELDS = comptime std.meta.fields(tuner.Tuner);
                 inline for (TUNER_FIELDS) |f| {
                     if (comptime !std.mem.eql(u8, f.name, "pos_count")) {
                         const bytes = std.mem.asBytes(&@field(feats, f.name));
@@ -882,7 +1143,7 @@ pub fn uci_loop(allocator: std.mem.Allocator) !void {
             } else if (total_pieces > fathom.get_tb_largest()) {
                 _ = printout(stdout, "info string Probe failed: Too many pieces ({d}) for largest TB ({d}p).\n", .{ total_pieces, fathom.get_tb_largest() });
             } else {
-                const wdl_result = fathom.probeWDL(&pos[0], fathom.tb_probe_depth + 1);
+                const wdl_result = fathom.probeWDL(&pos[0], @as(i16, fathom.tb_probe_depth) + 1);
                 if (wdl_result == fathom.TB_RESULT_FAILED) {
                     _ = printout(stdout, "info string WDL Probe Result: Probe failed (position not found in tablebases or other error)\n", .{});
                 } else {
@@ -913,7 +1174,7 @@ pub fn uci_loop(allocator: std.mem.Allocator) !void {
             } else if (total_pieces > fathom.get_tb_largest()) {
                 _ = printout(stdout, "info string Probe failed: Too many pieces ({d}) for largest TB ({d}p).\n", .{ total_pieces, fathom.get_tb_largest() });
             } else {
-                const wdl_result = fathom.probeWDL(&pos[0], fathom.tb_probe_depth + 1);
+                const wdl_result = fathom.probeWDL(&pos[0], @as(i16, fathom.tb_probe_depth) + 1);
                 if (wdl_result == fathom.TB_RESULT_FAILED) {
                     _ = printout(stdout, "info string WDL Probe Result: Probe failed (position not found in tablebases or other error)\n", .{});
                 } else {
@@ -936,7 +1197,7 @@ pub fn uci_loop(allocator: std.mem.Allocator) !void {
                     // Probe for best move
                     const TB_MAX_MOVES: usize = fathom.TB_MAX_MOVES;
                     var results: [TB_MAX_MOVES]fathom.Move = undefined;
-                    const probe_result = fathom.probeRoot(&pos[0], results[0..], fathom.tb_probe_depth + 1);
+                    const probe_result = fathom.probeRoot(&pos[0], results[0..], @as(i16, fathom.tb_probe_depth) + 1);
                     const dtz_result = probe_result.result;
                     const valid_move_count = probe_result.move_count;
 
@@ -1023,10 +1284,7 @@ pub fn uci_loop(allocator: std.mem.Allocator) !void {
         }
     }
 
-    if (main_search_thread != null) {
-        @atomicStore(bool, &thinkers[0].stop, true, .seq_cst);
-        main_search_thread.?.join();
-    }
+    stop_and_join_search(&main_search_thread);
 }
 
 pub fn bench(allocator: std.mem.Allocator, depth: u32, use_nnue: bool) !void {
@@ -1173,6 +1431,7 @@ pub fn bench(allocator: std.mem.Allocator, depth: u32, use_nnue: bool) !void {
     thinkers[0].manager.printout = false;
 
     var nodes: u64 = 0;
+    var elapsed_nanos_total: u64 = 0;
     var timer = compat_timer.Timer.start() catch |err| {
         std.debug.print("Warning: Timer failed to start: {any}\n", .{err});
         return;
@@ -1180,7 +1439,9 @@ pub fn bench(allocator: std.mem.Allocator, depth: u32, use_nnue: bool) !void {
 
     //for (bench_pos, 1..) |fen, i| {
     for (bench_pos) |fen| {
-        // Set up position
+        // Set up position (not timed: hash/history clears and FEN parsing are
+        // bench-loop bookkeeping, not search work, and clearing the full hash
+        // between positions dominates the timed region otherwise)
 
         thinkers[0].clear_for_new_game();
         thinkers[0].thread_id = 0;
@@ -1189,18 +1450,19 @@ pub fn bench(allocator: std.mem.Allocator, depth: u32, use_nnue: bool) !void {
         try curr_pos.set(fen);
         thinkers[0].max_depth = depth;
 
+        timer.reset();
+
         if (curr_pos.side_to_play == Color.White) {
             thinkers[0].iterative_deepening(&curr_pos, Color.White);
         } else {
             thinkers[0].iterative_deepening(&curr_pos, Color.Black);
         }
 
-        nodes += thinkers[0].nodes;
+        elapsed_nanos_total += timer.read();
+        nodes += thinkers[0].coord.nodes;
     }
 
-    const elapsed = timer.read();
-
-    const elapsed_nanos = @as(f64, @floatFromInt(elapsed));
+    const elapsed_nanos = @as(f64, @floatFromInt(elapsed_nanos_total));
     const elapsed_seconds = elapsed_nanos / 1_000_000_000;
     const nps: u46 = @intFromFloat(@as(f64, @floatFromInt(nodes)) / elapsed_seconds);
 
@@ -1411,7 +1673,7 @@ pub fn bench(allocator: std.mem.Allocator, depth: u32, use_nnue: bool) !void {
 //         // Parse the test case
 //         var parts = std.mem.splitScalar(u8, test_case, ',');
 //         const fen = parts.next() orelse return error.InvalidTestCase;
-//         var expected_nodes: [7]?u64 = .{null} ** 7;
+//         var expected_nodes: [7]?u64 = @splat(null);
 
 //         // Parse node counts for depths 1 to 7
 //         inline for (0..4) |i| {
@@ -1653,7 +1915,7 @@ pub fn perft_test(allocator: std.mem.Allocator) !void {
         // Parse the test case
         var parts = std.mem.splitScalar(u8, test_case, ',');
         const fen = parts.next() orelse return error.InvalidTestCase;
-        var expected_nodes: [7]?u64 = .{null} ** 7;
+        var expected_nodes: [7]?u64 = @splat(null);
 
         // Parse node counts for depths 1 to 7
         inline for (0..5) |i| {
@@ -1706,10 +1968,6 @@ pub fn run_datagen(allocator: std.mem.Allocator, cfg: datagen.GenConfig) !void {
 
     try tt.TT.init(HASH_SIZE_DEFAULT + 1);
     defer tt.TT.deinit();
-
-    // Prepare a base position to ensure tables, etc., are sane
-    var tmp = Position.new();
-    try tmp.set(start_position);
 
     // Normalize filename and run binary generation
     var final_name = cfg.filename;
@@ -1826,7 +2084,7 @@ test "perft for positions" {
 
         const fen = parts.next() orelse return error.InvalidTestCase;
 
-        var expected_nodes: [7]?u64 = .{null} ** 7;
+        var expected_nodes: [7]?u64 = @splat(null);
 
         // Parse node counts for depths 1 to 7
 

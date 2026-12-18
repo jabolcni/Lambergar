@@ -137,8 +137,19 @@ datagen games 20000 depth 8 dither 2 min_nodes 5000 skipnoisy eval nnue format b
 - `skipnoisy`: Critical for HCE (no tactical noise)
 - `eval nnue`: Stronger scores than HCE during datagen
 
+### Dataset Size Guidelines
+
+| Use Case | Games | Positions | Training Time |
+|----------|-------|-----------|---------------|
+| Quick test | 1,000 | ~40k | 1-2 min |
+| Development | 10,000 | ~400k | 10-20 min |
+| Production | 50,000+ | ~2M+ | 1-2 hours |
+
+
+---
+
 ### Data Conversion & Fixing
-If you have data with missing features, use the `bin-converter` to regenerate the `binhce` file using the latest engine evaluation logic.
+If you have data with missing or corrupted features (e.g., zero/inverted weights for sliding pieces), use the `bin-converter` to regenerate the `binhce` file using the latest engine evaluation logic.
 
 ```bash
 # 1. Build the converter
@@ -149,9 +160,18 @@ zig build bin-converter -Doptimize=ReleaseFast
 ```
 This is the **recommended way** to fix data issues caused by engine bugs during the original self-play generation.
 
+---
+
 ## Training Methods
 
-### PyTorch
+
+### Method 1: PyTorch (Recommended)
+
+**Advantages:**
+- 10-100x faster than NumPy
+- GPU acceleration
+- Mini-batch updates
+- Better convergence
 
 **Usage:**
 
@@ -217,7 +237,7 @@ Then open http://localhost:6006 in your browser.
 - Identify overfitting early
 - Monitor learning rate schedule
 
-### NumPy (Baseline)
+### Method 2: NumPy (Baseline)
 
 Slower but no GPU required:
 
@@ -252,6 +272,24 @@ Target = α × Result + (1 - α) × Sigmoid(Score)
 | Losing   | 0.0    | -150  | 0.0          | 0.18         | 0.36         |
 
 The blended target provides smoother gradients than pure results.
+
+---
+
+### Interpreting Results
+
+**Good Signs:**
+- MAE < 50 cp
+- Bias near 0 (unbiased)
+- Linear Pred vs Actual
+- Uniform error across phases
+
+**Red Flags:**
+- MAE > 100 cp → Need more data or better features
+- Large bias → Systematic over/underestimation
+- Non-linear scatter → Missing features (e.g., king safety)
+- High endgame error → Add endgame-specific features
+
+---
 
 ## Incremental Training
 
@@ -294,6 +332,21 @@ python tuner/train_hce_torch.py --binhce data_v2.binhce --epochs 25 --resume hce
 > **Note:** When resuming, the scale factors from the checkpoint are used. Ensure the new dataset has compatible features.
 
 ---
+
+**High error categories indicate missing features:**
+
+- **Queen imbalance high error** → Add queen activity features
+- **Pawnless high error** → Improve king distance evaluation
+- **Bishop pair high error** → Tune bishop pair bonus
+- **Endgame high error** → Add endgame-specific features
+
+**Action Plan:**
+
+1. Run difficulty analysis
+2. Identify top 3 problematic categories
+3. Add/tune features for those categories
+4. Regenerate data and retrain
+5. Re-run analysis to verify improvement
 
 ## Advanced Topics
 

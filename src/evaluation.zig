@@ -5,6 +5,7 @@ const attacks = @import("attacks.zig");
 const tuner = @import("tuner.zig");
 const nnue = @import("nnue.zig");
 const hce_params = @import("hce_params.zig");
+const search_params = @import("search_params.zig");
 
 const Position = position.Position;
 pub const PawnHashEntry = position.PawnHashEntry;
@@ -527,6 +528,20 @@ pub const Evaluation = struct {
     }
 
     pub fn eval(self: *Evaluation, pos: *Position, comptime perspective_color: Color) i32 {
+        return self.eval_impl(pos, perspective_color, null);
+    }
+
+    /// Same as eval(), but substitutes a TT-cached raw NNUE output for the
+    /// nnue.evaluate() forward pass when available. incremental_update() still
+    /// always runs and it must never be skipped, or the accumulator chain breaks
+    /// for descendant nodes (they'd be forced into a full refresh instead of an
+    /// incremental update). cached_raw_eval must be the *raw* NNUE output only
+    /// (pre correction-history, pre adjust_eval), see callers in search.zig.
+    pub fn eval_cached(self: *Evaluation, pos: *Position, comptime perspective_color: Color, cached_raw_eval: ?i32) i32 {
+        return self.eval_impl(pos, perspective_color, cached_raw_eval);
+    }
+
+    fn eval_impl(self: *Evaluation, pos: *Position, comptime perspective_color: Color, cached_raw_eval: ?i32) i32 {
 
         if (nnue.engine_using_nnue) {
 
@@ -536,9 +551,24 @@ pub const Evaluation = struct {
             }
 
             nnue.incremental_update(pos);
-            curr_accu.eval = nnue.evaluate(curr_accu.*, perspective_color);
+            // cached_raw_eval, when present, is a previously computed curr_accu.eval
+            // for this exact position (TT lookups only ever hit on the same
+            // side-to-move) -- it already has the scale/tempo calibration below
+            // folded in, so it must be used as-is. Only a freshly computed
+            // nnue.evaluate() output needs it applied.
+            //
+            // NNUETempoBias (search_params.zig): NNUE-side counterpart to the
+            // HCE path's mg_tempo/eg_tempo (hce_params.zig)
+            curr_accu.eval = cached_raw_eval orelse blk: {
+                const tuned = search_params.params;
+                const raw = nnue.evaluate(curr_accu.*, perspective_color, nnue.get_layer_stack_bucket(pos));
+                break :blk if (perspective_color == pos.side_to_play)
+                    raw + tuned.nnue_tempo_bias
+                else
+                    raw - tuned.nnue_tempo_bias;
+            };
             curr_accu.computed_score = true;
-            
+
             return curr_accu.eval;
 
         } else {
@@ -615,13 +645,10 @@ fn get_pawn_hash_entry(pos: *Position, tnr: ?*tuner.Tuner) PawnHashEntry {
         const idx = pawn_hash_index(key);
         pawn_hash_table[idx] = computed;
         pos.pawn_entry = computed;
-        pos.pawn_entry_valid = true;
-        pos.pawn_entry_stack[pos.game_ply] = computed;
-        pos.pawn_entry_valid_stack[pos.game_ply] = true;
         return computed;
     }
 
-    if (pos.pawn_entry_valid and pos.pawn_entry.key == key) {
+    if (pos.pawn_entry.key == key) {
         return pos.pawn_entry;
     }
 
@@ -629,18 +656,12 @@ fn get_pawn_hash_entry(pos: *Position, tnr: ?*tuner.Tuner) PawnHashEntry {
     const entry = pawn_hash_table[idx];
     if (entry.valid and entry.key == key) {
         pos.pawn_entry = entry;
-        pos.pawn_entry_valid = true;
-        pos.pawn_entry_stack[pos.game_ply] = entry;
-        pos.pawn_entry_valid_stack[pos.game_ply] = true;
         return entry;
     }
 
     const computed = compute_pawn_hash_entry(pos, null);
     pawn_hash_table[idx] = computed;
     pos.pawn_entry = computed;
-    pos.pawn_entry_valid = true;
-    pos.pawn_entry_stack[pos.game_ply] = computed;
-    pos.pawn_entry_valid_stack[pos.game_ply] = true;
     return computed;
 }
 
