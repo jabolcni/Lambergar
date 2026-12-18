@@ -50,14 +50,15 @@ def combine_bins(folder_path, output_file, entry_size=40, extension='.bin'):
     print(f"Writing to {output_file}...")
     try:
         with open(output_file, 'wb') as outfile:
-            for file_path, _, _ in file_stats:
+            for file_path, count, _ in file_stats:
+                bytes_to_copy = count * entry_size
                 with open(file_path, 'rb') as infile:
-                    # Read and write in chunks to handle large files efficiently
-                    while True:
-                        chunk = infile.read(1024 * 1024)  # 1MB chunks
+                    while bytes_to_copy > 0:
+                        chunk = infile.read(min(1024 * 1024, bytes_to_copy))
                         if not chunk:
                             break
                         outfile.write(chunk)
+                        bytes_to_copy -= len(chunk)
     except Exception as e:
         print(f"An error occurred during merging: {e}")
         return
